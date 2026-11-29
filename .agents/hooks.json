@@ -1,0 +1,11 @@
+{
+  "ponytail-caveman-reminder": {
+    "enabled": false,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "printf '%s\\n' '{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":\"Follow caveman (terse, answer first, no fluff, <=20 words/sentence) and ponytail full (smallest complete change, end with skipped/risk line).\"}}]}'"
+      }
+    ]
+  }
+}
