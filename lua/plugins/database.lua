@@ -158,6 +158,25 @@ return {
           db.setup_drawer_helpers()
           vim.keymap.set('n', 'l', '<CR>', { buffer = args.buf, remap = true, silent = true, desc = 'Open / Expand Node' })
           vim.keymap.set('n', 'h', function()
+            local ok_dr, drawer = pcall(require, 'sqmeow.ui.drawer')
+            local node = ok_dr and drawer and drawer.current_node and drawer.current_node() or nil
+            if node and node.kind == 'connection' then
+              if not node.conn_id then
+                return
+              end
+              local is_open = drawer.is_expanded and drawer.is_expanded(node.conn_id, node.path or {})
+              if is_open then
+                if drawer.actions and drawer.actions.toggle then
+                  drawer.actions.toggle()
+                else
+                  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<CR>', true, false, true), 'n', false)
+                end
+              else
+                db.disconnect_connection(node.conn_id)
+              end
+              return
+            end
+
             local cur_line = vim.api.nvim_get_current_line()
             if cur_line:match '^%s+' then
               vim.cmd 'normal! ^'
@@ -168,7 +187,7 @@ return {
             else
               vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<CR>', true, false, true), 'n', false)
             end
-          end, { buffer = args.buf, silent = true, desc = 'Collapse / Parent Node' })
+          end, { buffer = args.buf, silent = true, desc = 'Collapse / Parent / Disconnect' })
           vim.keymap.set('n', '<C-j>', function()
             _G.BottomPanel.toggle_active()
           end, { buffer = args.buf, silent = true, desc = 'Bottom Output' })
