@@ -1049,20 +1049,15 @@ return {
                 end
               end
             end
-            vim.keymap.set('n', 'q', close_viewer, {
-              noremap = true,
-              silent = true,
-              nowait = true,
-              buffer = buf,
-              desc = 'Jira: Back to board',
-            })
-            vim.keymap.set('n', 'h', close_viewer, {
-              noremap = true,
-              silent = true,
-              nowait = true,
-              buffer = buf,
-              desc = 'Jira: Back to board',
-            })
+            for _, lhs in ipairs { 'q', 'h', '<Esc>' } do
+              vim.keymap.set('n', lhs, close_viewer, {
+                noremap = true,
+                silent = true,
+                nowait = true,
+                buffer = buf,
+                desc = 'Jira: Back to board',
+              })
+            end
           end)
         end
       end

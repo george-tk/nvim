@@ -257,6 +257,7 @@ function M.inspect_current_cell()
 
   vim.keymap.set('n', 'q', close_inspector, { buffer = buf, silent = true, nowait = true, desc = 'Close Cell Inspector' })
   vim.keymap.set('n', '<Esc>', close_inspector, { buffer = buf, silent = true, nowait = true, desc = 'Close Cell Inspector' })
+  vim.keymap.set('n', 'h', close_inspector, { buffer = buf, silent = true, nowait = true, desc = 'Close Cell Inspector' })
   vim.keymap.set('n', 'gy', function()
     vim.fn.setreg('+', formatted)
     vim.fn.setreg('"', formatted)

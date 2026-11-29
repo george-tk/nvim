@@ -355,8 +355,12 @@ return {
         end)
     end
 
-    -- Keymaps for OpenCode AI under <leader>a
-    vim.keymap.set({ 'n', 'x' }, '<leader>aa', function()
+    -- Keymaps for OpenCode AI under <leader>a (<leader>aa = panel, matching bb/gg/dd/jj/tt)
+    vim.keymap.set({ 'n' }, '<leader>aa', function()
+      RightPanel.open_opencode()
+    end, { desc = 'AI Panel' })
+
+    vim.keymap.set({ 'n', 'x' }, '<leader>ai', function()
       local is_visual = capture_editor_context()
       if is_visual then
         require('opencode').ask '@this: '
@@ -378,10 +382,6 @@ return {
         require('opencode').ask '@buffer: '
       end
     end, { desc = 'Ask AI' })
-
-    vim.keymap.set({ 'n' }, '<leader>ap', function()
-      RightPanel.open_opencode()
-    end, { desc = 'AI Panel' })
 
     vim.keymap.set({ 'n', 'x' }, '<leader>as', function()
       capture_editor_context()

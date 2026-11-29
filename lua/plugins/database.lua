@@ -410,27 +410,6 @@ return {
         end,
         desc = 'Export Results',
       },
-      {
-        '<leader>bd',
-        function()
-          get_db().disconnect_connection()
-        end,
-        desc = 'Disconnect Database',
-      },
-      {
-        '<leader>bA',
-        function()
-          get_db().add_connection()
-        end,
-        desc = 'Add Database',
-      },
-      {
-        '<leader>bD',
-        function()
-          get_db().delete_connection()
-        end,
-        desc = 'Delete Database',
-      },
     },
   },
 }

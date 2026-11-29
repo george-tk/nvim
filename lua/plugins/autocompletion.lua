@@ -413,8 +413,8 @@ return {
         ['<C-b>'] = { 'scroll_documentation_up', 'fallback' },
         ['<C-f>'] = { 'scroll_documentation_down', 'fallback' },
 
-        -- Signature help toggle (handy inside function calls)
-        ['<C-k>'] = { 'show_signature', 'hide_signature', 'fallback' },
+        -- Signature help toggle (frees <C-k> for layout.navigate_up in Insert mode)
+        ['<C-s>'] = { 'show_signature', 'hide_signature', 'fallback' },
       },
 
       -- Signature help (parameter hints) while inside function calls

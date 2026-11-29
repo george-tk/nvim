@@ -21,15 +21,6 @@ return { -- Useful plugin to show you pending keybinds.
       { '<leader>s', group = 'Spelling' },
       { '<leader>w', group = 'Window' },
 
-      -- Hide 1-7 buffer/panel slot switching numbers from popup
-      { '<leader>1', hidden = true, mode = 'n' },
-      { '<leader>2', hidden = true, mode = 'n' },
-      { '<leader>3', hidden = true, mode = 'n' },
-      { '<leader>4', hidden = true, mode = 'n' },
-      { '<leader>5', hidden = true, mode = 'n' },
-      { '<leader>6', hidden = true, mode = 'n' },
-      { '<leader>7', hidden = true, mode = 'n' },
-
       -- Hide stray uppercase plugin mappings
       { '<leader>R', hidden = true },
       { '<leader>W', hidden = true },

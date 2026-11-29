@@ -445,14 +445,6 @@ for i = 1, 7 do
   vim.keymap.set({ 'n', 't', 'i' }, '<C-' .. i .. '>', function()
     smart_goto_slot(i)
   end, { desc = 'Go to / Create Buffer or Panel Slot ' .. i })
-
-  vim.keymap.set('n', '<leader>' .. i, function()
-    smart_goto_slot(i)
-  end, { desc = 'Go to / Create Buffer or Panel Slot ' .. i })
-
-  vim.keymap.set({ 'n', 't', 'i' }, '<M-' .. i .. '>', function()
-    smart_goto_slot(i)
-  end, { desc = 'Go to / Create Buffer or Panel Slot ' .. i .. ' (Alt fallback)' })
 end
 
 -- Terminal emulator fallbacks: <C-2> often sends NUL (<C-@>), and <C-6> often sends <C-^>

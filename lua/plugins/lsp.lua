@@ -146,7 +146,6 @@ return {
       local function notify_no_lsp()
         vim.notify('No active LSP client attached to this buffer', vim.log.levels.INFO, { title = 'LSP' })
       end
-      vim.keymap.set('n', '<leader>cd', vim.diagnostic.open_float, { desc = 'Line Diagnostics' })
       vim.keymap.set('n', '<leader>cD', function()
         Snacks.picker.diagnostics()
       end, { desc = 'Workspace Diagnostics' })
@@ -159,9 +158,7 @@ return {
       end, { desc = 'Next Diagnostic' })
       vim.keymap.set('n', '<leader>cr', notify_no_lsp, { desc = 'Rename Symbol' })
       vim.keymap.set({ 'n', 'v' }, '<leader>ca', notify_no_lsp, { desc = 'Code Action' })
-      vim.keymap.set('n', '<leader>cR', notify_no_lsp, { desc = 'References' })
       vim.keymap.set('n', '<leader>cs', notify_no_lsp, { desc = 'Document Symbols' })
-      vim.keymap.set('n', '<leader>ci', notify_no_lsp, { desc = 'Implementations' })
 
       -----------------------------------------------------------------------
       -- LspAttach: Inlay hints, document highlight, buffer keymaps
@@ -205,15 +202,9 @@ return {
           map('<F2>', vim.lsp.buf.rename, 'Rename Symbol')
           map('<leader>ca', vim.lsp.buf.code_action, 'Code Action', { 'n', 'v' })
           map('<M-.>', vim.lsp.buf.code_action, 'Code Action', { 'n', 'v' })
-          map('<leader>cR', function()
-            Snacks.picker.lsp_references()
-          end, 'References')
           map('<leader>cs', function()
             Snacks.picker.lsp_symbols()
           end, 'Document Symbols')
-          map('<leader>ci', function()
-            Snacks.picker.lsp_implementations()
-          end, 'Implementations')
 
           -- Document highlight (CursorHold only, not in Insert)
           if client.server_capabilities.documentHighlightProvider and small_file(bufnr) then
