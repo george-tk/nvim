@@ -28,9 +28,32 @@ local function get_active_conn_id()
   return nil, nil
 end
 
-local function load_schema(conn_id, force, callback)
-  if not force and M._schema_cache[conn_id] then
-    return callback(M._schema_cache[conn_id], nil)
+local function ensure_cache_invalidation()
+  if M._cache_listener_installed then
+    return
+  end
+  local ok_rpc, rpc = pcall(require, 'sqmeow.rpc.client')
+  if not ok_rpc or not rpc or not rpc.on then
+    return
+  end
+  M._cache_listener_installed = true
+  rpc.on('conn:state', function(payload)
+    if payload and payload.id and (payload.state == 'closed' or payload.state == 'error') then
+      local prefix = tostring(payload.id) .. ':'
+      for k in pairs(M._schema_cache) do
+        if k:sub(1, #prefix) == prefix then
+          M._schema_cache[k] = nil
+        end
+      end
+    end
+  end)
+end
+
+local function load_schema(conn_id, conn_name, force, callback)
+  ensure_cache_invalidation()
+  local cache_key = tostring(conn_id) .. ':' .. (conn_name or '')
+  if not force and M._schema_cache[cache_key] then
+    return callback(M._schema_cache[cache_key], nil)
   end
   local ok_v, view_api = pcall(require, 'sqmeow.api.view')
   if not ok_v or not view_api or not view_api.schema then
@@ -39,7 +62,7 @@ local function load_schema(conn_id, force, callback)
   local started, err = view_api.schema({ conn_id = conn_id }, function(schema, s_err)
     vim.schedule(function()
       if schema and schema.tables then
-        M._schema_cache[conn_id] = schema
+        M._schema_cache[cache_key] = schema
         callback(schema, nil)
       else
         callback(nil, s_err or 'Failed to read schema')
@@ -176,48 +199,58 @@ local function build_templates(tbl, dialect)
     })
   end
 
+  local d = (dialect or 'postgres'):lower()
+  local returning_suffix = (d == 'postgres' or d == 'postgresql' or d == 'cockroachdb' or d == 'sqlite')
+      and '\nRETURNING *;'
+    or ';'
+
+  local function add_param(headers, col, default_type)
+    local pname = col.name:gsub('[^%w_]', '_')
+    table.insert(headers, ('-- @param %s %s'):format(pname, col.type_name or default_type))
+    return pname
+  end
+
   -- 3. Parameterized INSERT
   local ins_cols = #non_pk_cols > 0 and non_pk_cols or cols
   local param_headers, ins_names, ins_vals = {}, {}, {}
   for _, c in ipairs(ins_cols) do
-    local pname = c.name:gsub('[^%w_]', '_')
-    table.insert(param_headers, ('-- @param %s %s'):format(pname, c.type_name or 'text'))
+    local pname = add_param(param_headers, c, 'text')
     table.insert(ins_names, '  ' .. quote_ident(dialect, c.name))
     table.insert(ins_vals, '  :' .. pname)
   end
   table.insert(templates, {
     name = 'INSERT (parameterized)',
     desc = 'Insert row with sqmeow -- @param placeholders',
-    sql = ('%s\nINSERT INTO %s (\n%s\n)\nVALUES (\n%s\n)\nRETURNING *;'):format(
+    sql = ('%s\nINSERT INTO %s (\n%s\n)\nVALUES (\n%s\n)%s'):format(
       table.concat(param_headers, '\n'),
       qtbl,
       table.concat(ins_names, ',\n'),
-      table.concat(ins_vals, ',\n')
+      table.concat(ins_vals, ',\n'),
+      returning_suffix
     ),
   })
 
   -- 4. PK-Scoped UPDATE
   local set_lines, upd_params, where_lines = {}, {}, {}
   for _, c in ipairs(non_pk_cols) do
-    local pname = c.name:gsub('[^%w_]', '_')
-    table.insert(upd_params, ('-- @param %s %s'):format(pname, c.type_name or 'text'))
+    local pname = add_param(upd_params, c, 'text')
     table.insert(set_lines, ('  %s = :%s'):format(quote_ident(dialect, c.name), pname))
   end
   local where_cols = #pk_cols > 0 and pk_cols or (cols[1] and { cols[1] } or {})
   for _, c in ipairs(where_cols) do
-    local pname = c.name:gsub('[^%w_]', '_')
-    table.insert(upd_params, ('-- @param %s %s'):format(pname, c.type_name or 'integer'))
+    local pname = add_param(upd_params, c, 'integer')
     table.insert(where_lines, ('%s = :%s'):format(quote_ident(dialect, c.name), pname))
   end
   if #set_lines > 0 then
     table.insert(templates, {
       name = 'UPDATE (PK-scoped)',
       desc = 'Safe UPDATE pre-scoped to primary key',
-      sql = ('%s\nUPDATE %s\nSET\n%s\nWHERE %s\nRETURNING *;'):format(
+      sql = ('%s\nUPDATE %s\nSET\n%s\nWHERE %s%s'):format(
         table.concat(upd_params, '\n'),
         qtbl,
         table.concat(set_lines, ',\n'),
-        table.concat(where_lines, ' AND ')
+        table.concat(where_lines, ' AND '),
+        returning_suffix
       ),
     })
   end
@@ -226,7 +259,7 @@ local function build_templates(tbl, dialect)
   if #where_lines > 0 then
     local del_params = {}
     for _, c in ipairs(where_cols) do
-      table.insert(del_params, ('-- @param %s %s'):format(c.name:gsub('[^%w_]', '_'), c.type_name or 'integer'))
+      add_param(del_params, c, 'integer')
     end
     table.insert(templates, {
       name = 'DELETE (PK-scoped)',
@@ -236,16 +269,16 @@ local function build_templates(tbl, dialect)
   end
 
   -- 6. CTE + Window Function
-  local order_col = (cols[#cols] and quote_ident(dialect, cols[#cols].name)) or '1'
-  local part_col = (fks[1] and fks[1].columns and fks[1].columns[1] and quote_ident(dialect, fks[1].columns[1]))
-    or (cols[2] and quote_ident(dialect, cols[2].name))
+  local order_expr = (cols[#cols] and ('t.' .. quote_ident(dialect, cols[#cols].name))) or '1'
+  local part_expr = (fks[1] and fks[1].columns and fks[1].columns[1] and ('t.' .. quote_ident(dialect, fks[1].columns[1])))
+    or (cols[2] and ('t.' .. quote_ident(dialect, cols[2].name)))
     or '1'
   table.insert(templates, {
     name = 'CTE + Window Function (ROW_NUMBER)',
     desc = 'Latest-row-per-group scaffold using real columns',
-    sql = ('WITH ranked AS (\n  SELECT\n    t.*,\n    ROW_NUMBER() OVER (PARTITION BY t.%s ORDER BY t.%s DESC) AS rn\n  FROM %s AS t\n)\nSELECT *\nFROM ranked\nWHERE rn = 1\nLIMIT 100;'):format(
-      part_col,
-      order_col,
+    sql = ('WITH ranked AS (\n  SELECT\n    t.*,\n    ROW_NUMBER() OVER (PARTITION BY %s ORDER BY %s DESC) AS rn\n  FROM %s AS t\n)\nSELECT *\nFROM ranked\nWHERE rn = 1\nLIMIT 100;'):format(
+      part_expr,
+      order_expr,
       qtbl
     ),
   })
@@ -279,7 +312,7 @@ function M.pick_template(target_tbl, conn_id, conn_name, dialect)
     return
   end
 
-  load_schema(cid, false, function(schema, err)
+  load_schema(cid, cname, false, function(schema, err)
     if not schema or not schema.tables or #schema.tables == 0 then
       vim.notify('Could not load schema: ' .. tostring(err or 'empty'), vim.log.levels.WARN, { title = 'SQL Templates' })
       return
@@ -288,10 +321,20 @@ function M.pick_template(target_tbl, conn_id, conn_name, dialect)
     local ok_db, db = pcall(require, 'utils.database')
     local active_tbl = ok_db and db.get_active_table and db.get_active_table() or nil
     if active_tbl then
+      local active_lower = active_tbl:lower()
+      local active_rel = active_lower:match '%.([^%.]+)$'
+      local fallback = nil
       for _, t in ipairs(schema.tables) do
-        if t.relation:lower() == active_tbl:lower() then
+        local rel_lower = (t.relation or ''):lower()
+        local fq_lower = (t.schema and t.schema ~= '') and (t.schema:lower() .. '.' .. rel_lower) or rel_lower
+        if fq_lower == active_lower or (not active_rel and rel_lower == active_lower) then
           return show_for_table(t, d, cname)
+        elseif active_rel and not fallback and rel_lower == active_rel then
+          fallback = t
         end
+      end
+      if fallback then
+        return show_for_table(fallback, d, cname)
       end
     end
 
@@ -385,7 +428,7 @@ function M.pick_objects(force_refresh)
     return
   end
 
-  load_schema(cid, force_refresh == true, function(schema, err)
+  load_schema(cid, cname, force_refresh == true, function(schema, err)
     if not schema or not schema.tables then
       vim.notify('Could not read schema: ' .. tostring(err or 'empty'), vim.log.levels.WARN, { title = 'DB Objects' })
       return

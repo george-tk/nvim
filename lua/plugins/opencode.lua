@@ -6,48 +6,8 @@ return {
     'folke/snacks.nvim',
   },
   config = function()
-    -- Reuse canonical opencode command from layout.lua (single source of truth)
-    local ok_layout, layout = pcall(require, 'utils.layout')
-    local opencode_cmd = (ok_layout and layout.RightPanel and layout.RightPanel.get_opencode_cmd and layout.RightPanel.get_opencode_cmd())
-      or 'opencode --port --agent plan'
-
-    -- Inject repo-bundled .agents skills & rules so pulling nvim alone enables ponytail + caveman
-    local function get_opencode_env()
-      local agents_dir = vim.fn.stdpath 'config' .. '/.agents'
-      if not (vim.uv or vim.loop).fs_stat(agents_dir) then
-        return nil
-      end
-      return {
-        OPENCODE_CONFIG_CONTENT = vim.json.encode {
-          skills = { agents_dir .. '/skills' },
-          instructions = {
-            agents_dir .. '/rules/ponytail.md',
-            agents_dir .. '/rules/caveman.md',
-          },
-        },
-      }
-    end
-
-    ---@type snacks.terminal.Opts
-    local snacks_terminal_opts = {
-      start_insert = false,
-      auto_insert = true,
-      env = get_opencode_env(),
-      win = {
-        position = 'right',
-        width = 0.38,
-        enter = false,
-        wo = {
-          winbar = '',
-          winfixwidth = true,
-          winfixbuf = true,
-        },
-        on_buf = function(t)
-          vim.b[t.buf].panel_zone = 'right'
-          vim.b[t.buf].panel_type = 'opencode'
-        end,
-      },
-    }
+    local RightPanel = require('utils.layout').RightPanel
+    local uv = vim.uv or vim.loop
 
     ---@type opencode.Opts
     vim.g.opencode_opts = {
@@ -60,11 +20,7 @@ return {
       },
       server = {
         start = function()
-          if _G.RightPanel then
-            _G.RightPanel.open_opencode(true, { focus = false })
-          else
-            require('snacks.terminal').open(opencode_cmd, snacks_terminal_opts)
-          end
+          RightPanel.open_opencode(true, { focus = false })
         end,
       },
     }
@@ -72,6 +28,7 @@ return {
     -- Capture visual selection & editor window BEFORE `discovery.get()` / `server.start()`
     -- so opening the OpenCode right split on first use never loses the visual selection.
     local pending_ctx = nil
+    local PENDING_CTX_TTL_MS = 3000
     local function capture_editor_context()
       local win = vim.api.nvim_get_current_win()
       local buf = vim.api.nvim_win_get_buf(win)
@@ -95,7 +52,7 @@ return {
           kind = kind,
         }
       end
-      pending_ctx = { win = win, buf = buf, cursor = cursor, range = range }
+      pending_ctx = { win = win, buf = buf, cursor = cursor, range = range, ts = uv.now() }
       return kind ~= nil
     end
 
@@ -106,7 +63,7 @@ return {
       oc_context.new = function(server, range)
         local saved = pending_ctx
         pending_ctx = nil
-        if saved and not range then
+        if saved and not range and (uv.now() - (saved.ts or 0)) <= PENDING_CTX_TTL_MS then
           if saved.win and vim.api.nvim_win_is_valid(saved.win) then
             pcall(vim.api.nvim_set_current_win, saved.win)
             if saved.cursor then
@@ -135,39 +92,61 @@ return {
     end
 
     -- Advertise '@' and '/' as trigger characters on `opencode_ask_cmp`
-    -- and serve recursive workspace file completions when typing `./`
+    -- and serve recursive workspace file completions asynchronously when typing `./`
+    local MAX_FILE_ITEMS = 2000
     local file_cache = { cwd = nil, ts = 0, items = {} }
-    local function get_workspace_file_items()
+    local file_inflight = { cwd = nil, callbacks = {} }
+
+    local function get_workspace_file_items_async(cb)
       local cwd = vim.fn.getcwd()
-      local now = (vim.uv or vim.loop).now()
+      local now = uv.now()
       if file_cache.cwd == cwd and (now - file_cache.ts) < 10000 and #file_cache.items > 0 then
-        return file_cache.items
+        cb(file_cache.items)
+        return
       end
-      local files
-      if vim.fn.executable 'rg' == 1 then
-        files = vim.fn.systemlist { 'rg', '--files', '--color=never', '--hidden', '-g', '!.git' }
-      else
-        files = vim.fn.systemlist { 'git', 'ls-files', '--cached', '--others', '--exclude-standard' }
+
+      if file_inflight.cwd == cwd then
+        table.insert(file_inflight.callbacks, cb)
+        return
       end
-      local items = {}
-      if vim.v.shell_error == 0 and type(files) == 'table' then
-        local file_kind = vim.lsp.protocol.CompletionItemKind.File
-        local plain_fmt = vim.lsp.protocol.InsertTextFormat.PlainText
-        for _, f in ipairs(files) do
-          local clean = f:gsub('^%./', '')
-          if clean ~= '' then
-            table.insert(items, {
-              label = clean,
-              filterText = clean,
-              insertText = clean,
-              insertTextFormat = plain_fmt,
-              kind = file_kind,
-            })
+
+      file_inflight = { cwd = cwd, callbacks = { cb } }
+      local cmd = vim.fn.executable 'rg' == 1
+          and { 'rg', '--files', '--color=never', '--hidden', '-g', '!.git' }
+        or { 'git', 'ls-files', '--cached', '--others', '--exclude-standard' }
+
+      vim.system(cmd, { cwd = cwd, text = true }, function(res)
+        local items = {}
+        if res.code == 0 and res.stdout and res.stdout ~= '' then
+          local file_kind = vim.lsp.protocol.CompletionItemKind.File
+          local plain_fmt = vim.lsp.protocol.InsertTextFormat.PlainText
+          for line in res.stdout:gmatch '[^\r\n]+' do
+            local clean = line:gsub('^%./', '')
+            if clean ~= '' then
+              table.insert(items, {
+                label = clean,
+                filterText = clean,
+                insertText = clean,
+                insertTextFormat = plain_fmt,
+                kind = file_kind,
+              })
+              if #items >= MAX_FILE_ITEMS then
+                break
+              end
+            end
           end
         end
-      end
-      file_cache = { cwd = cwd, ts = now, items = items }
-      return items
+        vim.schedule(function()
+          file_cache = { cwd = cwd, ts = uv.now(), items = items }
+          local pending = file_inflight.cwd == cwd and file_inflight.callbacks or { cb }
+          if file_inflight.cwd == cwd then
+            file_inflight = { cwd = nil, callbacks = {} }
+          end
+          for _, fn in ipairs(pending) do
+            fn(items)
+          end
+        end)
+      end)
     end
 
     local ok_cmp, oc_cmp = pcall(require, 'opencode.ui.ask.cmp')
@@ -190,7 +169,9 @@ return {
             local col = vim.api.nvim_win_get_cursor(0)[2]
             local before = line:sub(1, col)
             if before:find '^%./[%w_%-%.%/]*$' or before:find '%s%./[%w_%-%.%/]*$' then
-              callback(nil, get_workspace_file_items())
+              get_workspace_file_items_async(function(items)
+                callback(nil, items)
+              end)
               return
             end
           end
@@ -399,11 +380,7 @@ return {
     end, { desc = 'Ask AI' })
 
     vim.keymap.set({ 'n' }, '<leader>ap', function()
-      if _G.RightPanel then
-        _G.RightPanel.open_opencode()
-      else
-        require('snacks.terminal').toggle(opencode_cmd, snacks_terminal_opts)
-      end
+      RightPanel.open_opencode()
     end, { desc = 'AI Panel' })
 
     vim.keymap.set({ 'n', 'x' }, '<leader>as', function()
@@ -449,11 +426,7 @@ return {
     end, { desc = 'Scroll AI Down' })
 
     vim.keymap.set({ 'n', 't' }, '<C-.>', function()
-      if _G.RightPanel then
-        _G.RightPanel.open_opencode()
-      else
-        require('snacks.terminal').toggle(opencode_cmd, snacks_terminal_opts)
-      end
+      RightPanel.open_opencode()
     end, { desc = 'AI Panel' })
 
     -- Automatically show terminal on prompt submit & update Lualine running indicator
@@ -485,26 +458,12 @@ return {
         end
 
         if event.type == 'permission.asked' then
-          if _G.RightPanel then
-            _G.RightPanel.open_opencode(true, { focus = false })
-          else
-            local win = require('snacks.terminal').get(opencode_cmd, { create = false })
-            if win then
-              win:show()
-            end
-          end
+          RightPanel.open_opencode(true, { focus = false })
         elseif event.type == 'tui.command.execute' then
           local cmd = props.command
           if cmd == 'prompt.submit' then
             set_prompt_running(true)
-            if _G.RightPanel then
-              _G.RightPanel.open_opencode(true, { focus = false })
-            else
-              local win = require('snacks.terminal').get(opencode_cmd, { create = false })
-              if win then
-                win:show()
-              end
-            end
+            RightPanel.open_opencode(true, { focus = false })
           elseif cmd == 'session.interrupt' or cmd == 'session.new' then
             if cmd == 'session.new' then
               active_session_id = nil

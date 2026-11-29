@@ -11,6 +11,10 @@ local function get_image_files()
   end
 
   local result = vim.fn.systemlist(args)
+  if vim.v.shell_error ~= 0 then
+    vim.notify('Failed to search images (is `fd` installed?)', vim.log.levels.WARN, { title = 'Snacks Image' })
+    return items
+  end
   local cwd = vim.fn.getcwd()
 
   for _, rel in ipairs(result) do
@@ -78,8 +82,6 @@ function M.search_and_insert_image()
     end,
   }
 end
-
-_G.SnacksImageUtils = M
 
 return {
   'folke/snacks.nvim',

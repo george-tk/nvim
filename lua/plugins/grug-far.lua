@@ -13,8 +13,10 @@ return {
             vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'nx', false)
             if _G.RightPanel and _G.RightPanel.open_grugfar then
               _G.RightPanel.open_grugfar(true, { prefills = { search = search_txt } })
-              return
+            else
+              grug.open { prefills = { search = search_txt } }
             end
+            return
           end
         end
         if _G.RightPanel and _G.RightPanel.open_grugfar then
@@ -54,25 +56,10 @@ return {
     openTargetWindow = {
       preferredLocation = 'left',
       exclude = {
-        'NeogitStatus',
-        'NeogitPopup',
-        'dockyard',
-        'dockyard-logs',
-        'dockyard-files',
-        'dockyard_popup',
-        'sqmeow-drawer',
-        'sqmeow-result',
-        'sqmeow-erd',
-        'dbui',
-        'dbout',
-        'qf',
-        'snacks_picker_list',
-        'snacks_terminal',
         function(win)
           local ok, layout = pcall(require, 'utils.layout')
           if ok and layout.get_win_info then
-            local info = layout.get_win_info(win)
-            return not info.is_editor
+            return not layout.get_win_info(win).is_editor
           end
           return false
         end,
@@ -83,7 +70,6 @@ return {
       qflist = { n = 'gq' },
       syncLocations = { n = ',s' },
       syncLine = { n = ',l' },
-      close = { n = 'q' },
       historyOpen = { n = ',t' },
       historyAdd = { n = ',a' },
       refresh = { n = 'R' },

@@ -1,13 +1,7 @@
 return {
   {
     'MeanderingProgrammer/render-markdown.nvim',
-    ft = {
-      'markdown',
-      'text',
-      'tex',
-      'plaintex',
-      'norg',
-    },
+    ft = { 'markdown' },
     opts = {
       render_modes = true,
       completions = {
@@ -28,28 +22,16 @@ return {
         position = 'overlay',
         sign = false,
         icons = { '󰎤 ', '󰎧 ', '󰎪 ', '󰎭 ', '󰎱 ', '󰎳 ' },
-        backgrounds = {
-          'Headline1Bg',
-          'Headline2Bg',
-          'Headline3Bg',
-          'Headline4Bg',
-          'Headline5Bg',
-          'Headline6Bg',
-        },
-
         width = 'block',
         left_pad = 0,
         right_pad = 0,
       },
     },
-    dependencies = { 'nvim-treesitter/nvim-treesitter', 'nvim-tree/nvim-web-devicons' }, -- if you prefer nvim-web-devicons
+    dependencies = { 'nvim-treesitter/nvim-treesitter', 'nvim-tree/nvim-web-devicons' },
   },
   {
     'jakewvincent/mkdnflow.nvim',
     ft = { 'markdown', 'text', 'tex', 'plaintex', 'norg' },
-    config = function(_, opts)
-      require('mkdnflow').setup(opts)
-    end,
     opts = {
       on_attach = function(bufnr)
         vim.keymap.set('n', '<leader>mt', function()
@@ -83,24 +65,6 @@ return {
       },
       mappings = {
         MkdnEnter = { 'i', '<CR>' },
-        MkdnGoBack = false,
-        MkdnGoForward = false,
-        MkdnMoveSource = false,
-        MkdnNextLink = false,
-        MkdnPrevLink = false,
-        MkdnFollowLink = false,
-        MkdnDestroyLink = false,
-        MkdnTagSpan = false,
-        MkdnYankAnchorLink = false,
-        MkdnYankFileAnchorLink = false,
-        MkdnNextHeading = false,
-        MkdnPrevHeading = false,
-        MkdnNextHeadingSame = false,
-        MkdnPrevHeadingSame = false,
-        MkdnIncreaseHeading = false,
-        MkdnDecreaseHeading = false,
-        MkdnIncreaseHeadingOp = false,
-        MkdnDecreaseHeadingOp = false,
         MkdnToggleToDo = false,
         MkdnNewListItem = false,
         MkdnNewListItemBelowInsert = false,
@@ -122,14 +86,10 @@ return {
         MkdnTableAlignRight = false,
         MkdnTableAlignCenter = false,
         MkdnTableAlignDefault = false,
-        MkdnFoldSection = false,
-        MkdnUnfoldSection = false,
         MkdnTab = false,
         MkdnSTab = false,
         MkdnIndentListItem = false,
         MkdnDedentListItem = false,
-        MkdnCreateLink = false,
-        MkdnCreateLinkFromClipboard = false,
       },
     },
   },

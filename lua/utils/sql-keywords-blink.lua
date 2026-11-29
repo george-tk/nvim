@@ -144,66 +144,42 @@ local SELECT_EXPR_KEYWORDS = {
 local all_items_cache = nil
 local select_items_cache = nil
 
-local function get_all_items()
-  if all_items_cache then
-    return all_items_cache
-  end
-  local items = {}
-  local seen = {}
-
-  local function add(label, kind, desc, score)
-    if not seen[label] then
-      seen[label] = true
-      table.insert(items, {
-        label = label,
-        kind = kind,
-        score_offset = score or 30,
-        labelDetails = { description = desc },
-      })
+local function build_items(groups)
+  local items, seen = {}, {}
+  for _, g in ipairs(groups) do
+    for _, label in ipairs(g.list) do
+      if not seen[label] then
+        seen[label] = true
+        table.insert(items, {
+          label = label,
+          kind = g.kind,
+          score_offset = g.score,
+          labelDetails = { description = g.desc },
+        })
+      end
     end
   end
+  return items
+end
 
-  -- Only canonical uppercase - eliminates duplicate 'sql' vs 'SQL' entries
-  for _, kw in ipairs(KEYWORDS) do
-    add(kw, 14, 'SQL', 20)
+local function get_all_items()
+  if not all_items_cache then
+    -- Only canonical uppercase - eliminates duplicate 'sql' vs 'SQL' entries
+    all_items_cache = build_items {
+      { list = KEYWORDS, kind = 14, desc = 'SQL', score = 20 },
+      { list = FUNCTIONS, kind = 3, desc = 'Function', score = 25 },
+    }
   end
-
-  for _, fn in ipairs(FUNCTIONS) do
-    add(fn, 3, 'Function', 25)
-  end
-
-  all_items_cache = items
   return all_items_cache
 end
 
 local function get_select_items()
-  if select_items_cache then
-    return select_items_cache
+  if not select_items_cache then
+    select_items_cache = build_items {
+      { list = FUNCTIONS, kind = 3, desc = 'Function', score = 25 },
+      { list = SELECT_EXPR_KEYWORDS, kind = 14, desc = 'SQL', score = 20 },
+    }
   end
-  local items = {}
-  local seen = {}
-
-  local function add(label, kind, desc, score)
-    if not seen[label] then
-      seen[label] = true
-      table.insert(items, {
-        label = label,
-        kind = kind,
-        score_offset = score or 20,
-        labelDetails = { description = desc },
-      })
-    end
-  end
-
-  for _, fn in ipairs(FUNCTIONS) do
-    add(fn, 3, 'Function', 25)
-  end
-
-  for _, kw in ipairs(SELECT_EXPR_KEYWORDS) do
-    add(kw, 14, 'SQL', 20)
-  end
-
-  select_items_cache = items
   return select_items_cache
 end
 
@@ -256,14 +232,25 @@ function M:get_completions(context, callback)
     return callback { items = {}, is_incomplete_forward = false, is_incomplete_backward = false }
   end
 
-  -- If cursor is in SELECT list, only suggest functions and select-level keywords (DISTINCT, CASE)
-  -- so DDL/DML statements never overwhelm column suggestions.
-  if before:match '[Ss][Ee][Ll][Ee][Cc][Tt]%s+.*$' then
-    return callback {
-      items = get_select_items(),
-      is_incomplete_forward = false,
-      is_incomplete_backward = false,
-    }
+  -- If cursor is in SELECT list (before FROM/WHERE/JOIN/GROUP/ORDER/HAVING/LIMIT/UNION),
+  -- only suggest functions and select-level keywords so DDL/DML statements never overwhelm columns.
+  local select_tail = before:match '[Ss][Ee][Ll][Ee][Cc][Tt]%s+(.*)$'
+  if select_tail then
+    local padded = ' ' .. select_tail:upper() .. ' '
+    local has_clause = false
+    for _, kw in ipairs { 'FROM', 'WHERE', 'JOIN', 'GROUP', 'ORDER', 'HAVING', 'LIMIT', 'UNION' } do
+      if padded:match('[^%w_]' .. kw .. '[^%w_]') then
+        has_clause = true
+        break
+      end
+    end
+    if not has_clause then
+      return callback {
+        items = get_select_items(),
+        is_incomplete_forward = false,
+        is_incomplete_backward = false,
+      }
+    end
   end
 
   callback {

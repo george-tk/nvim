@@ -2,12 +2,12 @@ local M = {}
 
 local sqmeow_dir = vim.fs.normalize(vim.fn.stdpath 'data' .. '/sqmeow')
 local sqmeow_scratch_dir = vim.fs.normalize(sqmeow_dir .. '/scratch')
-local sqmeow_conn_file = sqmeow_dir .. '/connections.json'
 local active_file = sqmeow_dir .. '/last_active.json'
 
 -- Active connection state across all buffers (nil until a connection is active)
 M.current_db = nil
 M.current_db_name = nil
+M._initialized = false
 
 -- Helper to load sqmeow native modules with lazy fallback
 local function sqmeow(submod)
@@ -22,76 +22,60 @@ local function sqmeow(submod)
   return ok and mod or nil
 end
 
+local function append_db_to_url(url, db)
+  if not url or not db or db == '' then
+    return url
+  end
+  local base, query = url:match '^([^%?]+)(%?.*)$'
+  base = (base or url):gsub('/+$', '')
+  if base:match('/' .. vim.pesc(db) .. '$') then
+    return url
+  end
+  return base .. '/' .. db .. (query or '')
+end
+
+local function wait_for_connection(state, lookup, fail_key, timeout_ms)
+  timeout_ms = timeout_ms or 2000
+  local function done()
+    local c = lookup()
+    if c and (c.state == 'connected' or c.state == 'error' or c.state == 'closed') then
+      return true
+    end
+    return state.failures ~= nil and state.failures[fail_key] ~= nil
+  end
+  if not done() then
+    vim.wait(timeout_ms, done, 50)
+  end
+  return lookup()
+end
+
+local function ensure_init()
+  if not M._initialized then
+    M._initialized = true
+    M.load_active_connection()
+  end
+end
+
 -------------------------------------------------------------------------------
 -- Persistent Connection Storage & Management (sqmeow.nvim)
 -------------------------------------------------------------------------------
 
-M._connections_cache = nil
-M._connections_mtime = nil
-
--- Save connections list to sqmeow connections.json
-function M.save_connections(connections)
-  if vim.fn.isdirectory(sqmeow_dir) == 0 then
-    vim.fn.mkdir(sqmeow_dir, 'p')
-  end
-
-  local json_str = vim.fn.json_encode(connections)
-  vim.fn.writefile({ json_str }, sqmeow_conn_file)
-  vim.g.dbs = nil
-  M._connections_cache = nil
-  M._connections_mtime = nil
-end
-
--- Read all persistent connections from sqmeow connections.json (cached in memory by mtime)
+-- Read all configured connections via sqmeow.api.connection.available()
 function M.get_all_connections()
-  local stat = (vim.uv or vim.loop).fs_stat(sqmeow_conn_file)
-  local mtime = stat and stat.mtime and stat.mtime.sec or 0
-
-  if M._connections_cache and M._connections_mtime == mtime and not vim.g.dbs then
-    return M._connections_cache
+  local api = sqmeow 'api.connection'
+  if not api or not api.available then
+    return {}
   end
-
+  local ok, specs = pcall(api.available)
+  if not ok or type(specs) ~= 'table' then
+    return {}
+  end
   local connections = {}
-  local seen = {}
-
-  if stat then
-    local ok, lines = pcall(vim.fn.readfile, sqmeow_conn_file)
-    if ok and lines and #lines > 0 then
-      local ok_json, parsed = pcall(vim.fn.json_decode, table.concat(lines, ''))
-      if ok_json and type(parsed) == 'table' then
-        for _, conn in ipairs(parsed) do
-          if type(conn) == 'table' and conn.name and conn.url and not seen[conn.name] then
-            seen[conn.name] = true
-            table.insert(connections, { name = conn.name, url = conn.url })
-          end
-        end
-      end
+  for _, conn in ipairs(specs) do
+    if type(conn) == 'table' and conn.name and conn.url then
+      table.insert(connections, conn)
     end
   end
-
-  -- Merge any extra connections from vim.g.dbs if defined
-  if vim.g.dbs and type(vim.g.dbs) == 'table' then
-    local updated = false
-    for _, entry in ipairs(vim.g.dbs) do
-      if type(entry) == 'table' and entry.name and entry.url and not seen[entry.name] then
-        seen[entry.name] = true
-        table.insert(connections, { name = entry.name, url = entry.url })
-        updated = true
-      end
-    end
-    if updated then
-      M.save_connections(connections)
-      stat = (vim.uv or vim.loop).fs_stat(sqmeow_conn_file)
-      mtime = stat and stat.mtime and stat.mtime.sec or 0
-    else
-      vim.g.dbs = nil
-    end
-  else
-    vim.g.dbs = nil
-  end
-
-  M._connections_cache = connections
-  M._connections_mtime = mtime
   return connections
 end
 
@@ -101,69 +85,6 @@ function M.save_active_connection(name, url)
     vim.fn.mkdir(sqmeow_dir, 'p')
   end
   vim.fn.writefile({ vim.fn.json_encode { name = name, url = url } }, active_file)
-end
-
--- Check if a database connection URL is currently accessible/online
-function M.is_accessible(url)
-  if not url or url == '' then
-    return false
-  end
-  if url:match '^sqlite:' then
-    local path = url:gsub('^sqlite:', '')
-    return vim.fn.filereadable(path) == 1
-  end
-
-  local host, port = url:match '://[^@]*@?([^:/]+):?(%d*)'
-  if not host or host == '' then
-    host, port = url:match '://([^:/]+):?(%d*)'
-  end
-  if not host or host == '' then
-    return false
-  end
-  if host == 'localhost' then
-    host = '127.0.0.1'
-  end
-  port = tonumber(port)
-  if not port then
-    if url:match '^postgres' then
-      port = 5432
-    elseif url:match '^mysql' then
-      port = 3306
-    elseif url:match '^sqlserver' then
-      port = 1433
-    else
-      port = 5432
-    end
-  end
-
-  local accessible = false
-  local done = false
-  local tcp = vim.uv.new_tcp()
-  if not tcp then
-    return false
-  end
-  local ok = pcall(tcp.connect, tcp, host, port, function(cerr)
-    if not cerr then
-      accessible = true
-    end
-    tcp:close()
-    done = true
-  end)
-  if not ok then
-    pcall(function()
-      tcp:close()
-    end)
-    return false
-  end
-  vim.wait(80, function()
-    return done
-  end, 5)
-  if not done then
-    pcall(function()
-      tcp:close()
-    end)
-  end
-  return accessible
 end
 
 -- Restore last active connection
@@ -217,9 +138,8 @@ function M.get_connection_url(name)
   if state and state.connections then
     local conn = state.connection_by_name(name)
     if conn then
-      if conn.database and conn.url and not conn.url:match('/' .. conn.database .. '$') then
-        local base = conn.url:gsub('/+$', '')
-        return base .. '/' .. conn.database
+      if conn.database and conn.url then
+        return append_db_to_url(conn.url, conn.database)
       end
       return conn.url
     end
@@ -230,8 +150,7 @@ function M.get_connection_url(name)
     if parent_name and child_db then
       local parent_url = M.get_connection_url(parent_name)
       if parent_url then
-        local base = parent_url:gsub('/+$', '')
-        return base .. '/' .. child_db
+        return append_db_to_url(parent_url, child_db)
       end
     end
   end
@@ -258,23 +177,14 @@ function M.ensure_sqmeow_connection(db_name, non_blocking)
   end
 
   -- If it is already an active open connection (including child connections like "cluster/testdb"), activate it
-  if state and state.connections then
+  if state.connections then
     local conn = state.connection_by_name(db_name)
     if conn and conn.state ~= 'closed' then
       api.use(conn.id)
       if not non_blocking and conn.state ~= 'connected' then
-        local waited = 0
-        while waited < 2000 do
-          local cur = state.connections[conn.id]
-          if (cur and cur.state == 'connected') or (state.failures and state.failures[db_name] ~= nil) then
-            break
-          end
-          vim.wait(50, function()
-            local c = state.connections[conn.id]
-            return (c and c.state == 'connected') or (state.failures and state.failures[db_name] ~= nil)
-          end)
-          waited = waited + 50
-        end
+        wait_for_connection(state, function()
+          return state.connections[conn.id]
+        end, db_name)
       end
       return conn.id
     end
@@ -284,60 +194,36 @@ function M.ensure_sqmeow_connection(db_name, non_blocking)
   if db_name:find '/' then
     local parent_name, child_db = db_name:match '^([^/]+)/(.+)$'
     if parent_name and child_db then
-      local parent_conn = state and state.connection_by_name(parent_name)
+      local parent_conn = state.connection_by_name(parent_name)
       if not parent_conn or parent_conn.state == 'closed' then
         pcall(function()
           api.connect_named(parent_name)
         end)
-        parent_conn = state and state.connection_by_name(parent_name)
+        parent_conn = state.connection_by_name(parent_name)
       end
 
       local function activate_child(pconn)
         local child = state.child_connection and state.child_connection(pconn.id, child_db)
-        if child and child.id then
-          api.use(child.id)
-          if not non_blocking and child.state ~= 'connected' then
-            local waited = 0
-            while waited < 2000 do
-              local cur = state.connections[child.id]
-              if (cur and cur.state == 'connected') or (state.failures and state.failures[db_name] ~= nil) then
-                break
-              end
-              vim.wait(50, function()
-                local c = state.connections[child.id]
-                return (c and c.state == 'connected') or (state.failures and state.failures[db_name] ~= nil)
-              end)
-              waited = waited + 50
-            end
-          end
-          return child.id
+        local child_id = child and child.id
+        if not child_id then
+          child_id = api.connect(pconn.url, {
+            name = db_name,
+            parent = pconn.id,
+            database = child_db,
+            read_only = pconn.read_only,
+            ssh = pconn.ssh,
+          })
         end
-        local child_id = api.connect(pconn.url, {
-          name = db_name,
-          parent = pconn.id,
-          database = child_db,
-          read_only = pconn.read_only,
-          ssh = pconn.ssh,
-        })
-        if child_id then
-          api.use(child_id)
-          if not non_blocking then
-            local waited = 0
-            while waited < 2000 do
-              local cur = state.connections[child_id]
-              if (cur and cur.state == 'connected') or (state.failures and state.failures[db_name] ~= nil) then
-                break
-              end
-              vim.wait(50, function()
-                local c = state.connections[child_id]
-                return (c and c.state == 'connected') or (state.failures and state.failures[db_name] ~= nil)
-              end)
-              waited = waited + 50
-            end
-          end
-          return child_id
+        if not child_id then
+          return nil
         end
-        return nil
+        api.use(child_id)
+        if not non_blocking then
+          wait_for_connection(state, function()
+            return state.connections[child_id]
+          end, db_name)
+        end
+        return child_id
       end
 
       if parent_conn and parent_conn.state == 'connected' then
@@ -349,9 +235,13 @@ function M.ensure_sqmeow_connection(db_name, non_blocking)
         if rpc and rpc.on and parent_conn then
           local unsub
           unsub = rpc.on('conn:state', function(payload)
-            if payload.id == parent_conn.id and payload.state == 'connected' then
+            if payload.id ~= parent_conn.id then
+              return
+            end
+            if payload.state == 'connected' then
               if unsub then
                 unsub()
+                unsub = nil
               end
               vim.schedule(function()
                 local pnow = state.connections[parent_conn.id]
@@ -359,26 +249,22 @@ function M.ensure_sqmeow_connection(db_name, non_blocking)
                   activate_child(pnow)
                 end
               end)
+            elseif payload.state == 'error' or payload.state == 'closed' then
+              if unsub then
+                unsub()
+                unsub = nil
+              end
             end
           end)
         end
         return parent_conn and parent_conn.id or nil
       end
 
-      local waited = 0
-      while waited < 2000 do
-        parent_conn = state and state.connection_by_name(parent_name)
-        if (parent_conn and parent_conn.state == 'connected') or (state and state.failures and state.failures[parent_name] ~= nil) then
-          break
-        end
-        vim.wait(50, function()
-          local cur = state and state.connection_by_name(parent_name)
-          return (cur and cur.state == 'connected') or (state and state.failures and state.failures[parent_name] ~= nil)
-        end)
-        waited = waited + 50
-      end
+      parent_conn = wait_for_connection(state, function()
+        return state.connection_by_name(parent_name)
+      end, parent_name)
 
-      if state and parent_conn and parent_conn.state == 'connected' then
+      if parent_conn and parent_conn.state == 'connected' then
         return activate_child(parent_conn)
       end
     end
@@ -393,18 +279,9 @@ function M.ensure_sqmeow_connection(db_name, non_blocking)
       api.use(id)
     end)
     if not non_blocking then
-      local waited = 0
-      while waited < 2000 do
-        local c = state.connections[id]
-        if c and c.state == 'connected' then
-          break
-        end
-        vim.wait(50, function()
-          local cur = state.connections[id]
-          return (cur and cur.state == 'connected') or state.failures[db_name] ~= nil
-        end)
-        waited = waited + 50
-      end
+      wait_for_connection(state, function()
+        return state.connections[id]
+      end, db_name)
     end
   end
   return id
@@ -412,6 +289,7 @@ end
 
 -- Set active connection on the target buffer (per-buffer) and update default persistence
 function M.set_active_connection(name, url, target_buf)
+  M._initialized = true
   M.current_db = url
   M.current_db_name = name
   M.save_active_connection(name, url)
@@ -444,13 +322,11 @@ function M.set_active_connection(name, url, target_buf)
   end
 end
 
--- Initialize persistent connections & state
+-- Initialize persistent connections & state (invoked lazily on first access)
 function M.init()
-  M.get_all_connections()
+  M._initialized = true
   M.load_active_connection()
 end
-
-M.init()
 
 -- Extract table name from a SQL query string
 function M.detect_table_from_sql(sql)
@@ -547,6 +423,7 @@ end
 
 -- Resolve the active database for any buffer (strictly per-buffer first, global fallback last)
 function M.get_active_db(buf)
+  ensure_init()
   buf = buf or vim.api.nvim_get_current_buf()
   if not buf or not vim.api.nvim_buf_is_valid(buf) then
     return nil, nil
@@ -587,9 +464,6 @@ function M.get_active_db(buf)
     local seen = {}
 
     local ok_state, state = pcall(require, 'sqmeow.core.state')
-    if not ok_state then
-      ok_state, state = pcall(require, 'sqmeow.state')
-    end
     if ok_state and state and state.connections then
       for _, conn in pairs(state.connections) do
         if conn and conn.name and not seen[conn.name] then
@@ -612,13 +486,14 @@ function M.get_active_db(buf)
     end)
 
     for _, c in ipairs(candidates) do
-      local pattern = '/' .. c.name:gsub('([^%w])', '%%%1') .. '/'
-      local pattern_under = '/' .. c.name:gsub('([^%w])', '%%%1') .. '_'
+      local escaped = vim.pesc(c.name)
+      local pattern = '/' .. escaped .. '/'
+      local pattern_under = '/' .. escaped .. '_'
       if buf_path:find(pattern) or buf_path:find(pattern_under) then
-        local sub_db = buf_path:match('/' .. c.name:gsub('([^%w])', '%%%1') .. '/([^/]+)/')
+        local sub_db = buf_path:match('/' .. escaped .. '/([^/]+)/')
         if sub_db then
           local child_name = c.name .. '/' .. sub_db
-          local child_url = M.get_connection_url(child_name) or (c.url and (c.url:gsub('/+$', '') .. '/' .. sub_db))
+          local child_url = M.get_connection_url(child_name) or append_db_to_url(c.url, sub_db)
           return child_url, child_name
         end
         local conn_url = M.get_connection_url(c.name) or c.url
@@ -640,6 +515,7 @@ end
 -------------------------------------------------------------------------------
 
 function M.open_drawer()
+  ensure_init()
   local view_api = sqmeow 'api.view'
   if not view_api then
     vim.notify('sqmeow.nvim is not loaded yet', vim.log.levels.WARN, { title = 'Database' })
@@ -697,7 +573,7 @@ function M.setup_drawer_helpers()
     drawer.actions.preview_editor = function(...)
       local node = drawer.current_node and drawer.current_node()
       local res = orig_preview_editor(...)
-      local buf = (drawer.preview_buffer and drawer.preview_buffer()) or vim.api.nvim_get_current_buf()
+      local buf = vim.api.nvim_get_current_buf()
       if buf and vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype ~= 'sqmeow-drawer' then
         vim.b[buf].is_preview_buffer = true
 
@@ -802,9 +678,6 @@ function M.setup_drawer_helpers()
     drawer.actions.use = function(...)
       local res = orig_use(...)
       local ok_st, state = pcall(require, 'sqmeow.core.state')
-      if not ok_st then
-        ok_st, state = pcall(require, 'sqmeow.state')
-      end
       local conn_id = ok_st and state.current
       local conn = conn_id and state.connections[conn_id]
       if conn then
@@ -869,19 +742,19 @@ function M.setup_drawer_helpers()
   if ok_res and result and not M._result_statusline_hooked then
     M._result_statusline_hooked = true
 
+    local statusline_scheduled = false
     local function refresh_statusline()
-      local ok_tt, tt = pcall(require, 'utils.terminal-tracker')
-      if ok_tt and tt and tt.invalidate then
-        tt.invalidate()
+      if statusline_scheduled then
+        return
       end
-      local ok_lualine, lualine = pcall(require, 'lualine')
-      if ok_lualine and lualine and lualine.refresh then
-        lualine.refresh { place = { 'statusline' } }
-      end
+      statusline_scheduled = true
       vim.schedule(function()
+        statusline_scheduled = false
+        local ok_tt, tt = pcall(require, 'utils.terminal-tracker')
         if ok_tt and tt and tt.invalidate then
           tt.invalidate()
         end
+        local ok_lualine, lualine = pcall(require, 'lualine')
         if ok_lualine and lualine and lualine.refresh then
           lualine.refresh { place = { 'statusline' } }
         end
@@ -891,8 +764,8 @@ function M.setup_drawer_helpers()
 
     if result.render then
       local orig_render = result.render
-      result.render = function(summary)
-        local r = orig_render(summary)
+      result.render = function(...)
+        local r = orig_render(...)
         refresh_statusline()
         return r
       end
@@ -900,8 +773,8 @@ function M.setup_drawer_helpers()
 
     if result.update_winbar then
       local orig_update_winbar = result.update_winbar
-      result.update_winbar = function(summary)
-        local r = orig_update_winbar(summary)
+      result.update_winbar = function(...)
+        local r = orig_update_winbar(...)
         refresh_statusline()
         return r
       end
@@ -915,6 +788,16 @@ function M.setup_drawer_helpers()
     M._erd_buffer_hooked = true
 
     local saved_win_opts = {}
+    local erd_cleanup_group = vim.api.nvim_create_augroup('SqmeowErdWinCleanup', { clear = true })
+    vim.api.nvim_create_autocmd('WinClosed', {
+      group = erd_cleanup_group,
+      callback = function(ev)
+        local w = tonumber(ev.match)
+        if w then
+          saved_win_opts[w] = nil
+        end
+      end,
+    })
     local erd_win_opts = {
       wrap = false,
       number = false,
@@ -1058,12 +941,14 @@ function M.setup_drawer_helpers()
       v.win = ed_win
       apply_erd_win_opts(ed_win, v.buf)
 
+      local erd_win = ed_win
       local erd_group = vim.api.nvim_create_augroup('SqmeowErdBufferMode', { clear = true })
       vim.api.nvim_create_autocmd('BufWinEnter', {
         group = erd_group,
         buffer = v.buf,
         callback = function()
           local w = vim.api.nvim_get_current_win()
+          erd_win = w
           local cur_v = erd.state and erd.state() or nil
           if cur_v and cur_v.buf == v.buf then
             cur_v.win = w
@@ -1075,7 +960,9 @@ function M.setup_drawer_helpers()
         group = erd_group,
         buffer = v.buf,
         callback = function()
-          restore_erd_win_opts(vim.api.nvim_get_current_win(), v.buf)
+          local cur_v = erd.state and erd.state() or nil
+          local w = (cur_v and cur_v.buf == v.buf and cur_v.win and cur_v.win ~= -1) and cur_v.win or erd_win
+          restore_erd_win_opts(w, v.buf)
         end,
       })
 
@@ -1088,14 +975,14 @@ end
 -- Query Result Grid Helpers (Column Navigation)
 -------------------------------------------------------------------------------
 
-function M.first_result_column(win)
+function M.first_result_column()
   local result = sqmeow 'ui.result'
   if result and result.goto_column then
     result.goto_column(1)
   end
 end
 
-function M.last_result_column(win)
+function M.last_result_column()
   local result = sqmeow 'ui.result'
   if result and result.goto_column then
     local state = sqmeow 'core.state'
@@ -1172,11 +1059,23 @@ function M.fetch_connection_databases(conn_name, conn_url, callback)
     if rpc and rpc.on then
       local state_unsub
       state_unsub = rpc.on('conn:state', function(payload)
-        if payload.id == parent_id and payload.state == 'connected' then
+        if payload.id ~= parent_id then
+          return
+        end
+        if payload.state == 'connected' then
           if state_unsub then
             state_unsub()
+            state_unsub = nil
           end
           query_databases()
+        elseif payload.state == 'error' or payload.state == 'closed' then
+          if state_unsub then
+            state_unsub()
+            state_unsub = nil
+          end
+          vim.schedule(function()
+            callback(nil, payload.error or ('Connection ' .. tostring(payload.state)))
+          end)
         end
       end)
     else
@@ -1202,6 +1101,7 @@ function M.activate_connection(name, url, callback)
 end
 
 function M.select_connection(callback)
+  ensure_init()
   local connections = M.get_all_connections()
   local items = {}
   local seen = {}
@@ -1312,7 +1212,7 @@ function M.select_connection(callback)
 
       if #dbs == 1 then
         local child_name = choice.name .. '/' .. dbs[1]
-        local child_url = choice.url:gsub('/+$', '') .. '/' .. dbs[1]
+        local child_url = append_db_to_url(choice.url, dbs[1])
         M.activate_connection(child_name, child_url, callback)
         return
       end
@@ -1320,7 +1220,7 @@ function M.select_connection(callback)
       local db_items = {}
       for _, db in ipairs(dbs) do
         local child_name = choice.name .. '/' .. db
-        local child_url = choice.url:gsub('/+$', '') .. '/' .. db
+        local child_url = append_db_to_url(choice.url, db)
         local is_current = (child_name == M.current_db_name or child_url == M.current_db)
         table.insert(db_items, {
           text = (is_current and '● ' or '○ ') .. db,
@@ -1364,21 +1264,14 @@ function M.add_connection(callback)
       end
       name = vim.trim(name)
 
-      local connections = M.get_all_connections()
-      local updated = false
-      for i, conn in ipairs(connections) do
-        if conn.name == name then
-          connections[i].url = url
-          updated = true
-          break
-        end
+      local api = sqmeow 'api.connection'
+      if not api or not api.save then
+        vim.notify('sqmeow connection API is not available', vim.log.levels.ERROR, { title = 'Database' })
+        return
       end
-
-      if not updated then
-        table.insert(connections, { name = name, url = url })
+      if not api.save(name, url) then
+        return
       end
-
-      M.save_connections(connections)
       M.set_active_connection(name, url)
 
       vim.notify('Added & connected: ' .. name, vim.log.levels.INFO, { title = 'Database' })
@@ -1398,12 +1291,7 @@ function M.disconnect_connection(target_conn_id)
     return
   end
 
-  local function do_disconnect(id, name)
-    pcall(conn_api.disconnect, id)
-    if name and M.current_db_name and (M.current_db_name == name or M.current_db_name:sub(1, #name + 1) == name .. '/') then
-      M.current_db = nil
-      M.current_db_name = nil
-    end
+  local function refresh_ui()
     vim.schedule(function()
       local ok_dr, drawer = pcall(require, 'sqmeow.ui.drawer')
       if ok_dr and drawer and drawer.is_open and drawer.is_open() and drawer.render then
@@ -1414,6 +1302,15 @@ function M.disconnect_connection(target_conn_id)
         lualine.refresh()
       end
     end)
+  end
+
+  local function do_disconnect(id, name)
+    pcall(conn_api.disconnect, id)
+    if name and M.current_db_name and (M.current_db_name == name or M.current_db_name:sub(1, #name + 1) == name .. '/') then
+      M.current_db = nil
+      M.current_db_name = nil
+    end
+    refresh_ui()
     vim.notify('Disconnected: ' .. (name or tostring(id)), vim.log.levels.INFO, { title = 'Database' })
   end
 
@@ -1479,16 +1376,7 @@ function M.disconnect_connection(target_conn_id)
       end
       M.current_db = nil
       M.current_db_name = nil
-      vim.schedule(function()
-        local ok_dr, drawer = pcall(require, 'sqmeow.ui.drawer')
-        if ok_dr and drawer and drawer.is_open and drawer.is_open() and drawer.render then
-          pcall(drawer.render)
-        end
-        local ok_ll, lualine = pcall(require, 'lualine')
-        if ok_ll and lualine and lualine.refresh then
-          lualine.refresh()
-        end
-      end)
+      refresh_ui()
       vim.notify('Disconnected all active database connections', vim.log.levels.INFO, { title = 'Database' })
     else
       do_disconnect(choice.id, choice.name)
@@ -1521,28 +1409,21 @@ function M.delete_connection()
       return
     end
 
-    local remaining = {}
-    for _, conn in ipairs(connections) do
-      if conn.name ~= choice.name then
-        table.insert(remaining, conn)
-      end
+    local conn_api = sqmeow 'api.connection'
+    if not conn_api or not conn_api.remove then
+      vim.notify('sqmeow connection API is not available', vim.log.levels.ERROR, { title = 'Database' })
+      return
+    end
+    if not conn_api.remove(choice.name) then
+      return
     end
 
-    M.save_connections(remaining)
-
-    if M.current_db_name == choice.name then
+    if M.current_db_name == choice.name or (M.current_db_name and M.current_db_name:sub(1, #choice.name + 1) == choice.name .. '/') then
       pcall(vim.fn.delete, active_file)
       M.current_db = nil
       M.current_db_name = nil
       M.load_active_connection()
     end
-
-    pcall(function()
-      local conn_api = sqmeow 'api.connection'
-      if conn_api and conn_api.remove then
-        conn_api.remove(choice.name)
-      end
-    end)
 
     vim.notify('Removed database connection: ' .. choice.name, vim.log.levels.INFO, { title = 'Database' })
   end)
@@ -1553,6 +1434,7 @@ end
 -------------------------------------------------------------------------------
 
 function M.open_query_scratchpad()
+  ensure_init()
   local view_api = sqmeow 'api.view'
   if view_api and view_api.scratchpad then
     M.setup_drawer_helpers()
@@ -1571,6 +1453,7 @@ function M.open_query_scratchpad()
 end
 
 function M.run_query(full_buffer)
+  ensure_init()
   local query_api = sqmeow 'api.query'
   if not query_api then
     vim.notify('sqmeow is not available', vim.log.levels.ERROR, { title = 'Database' })
@@ -1642,11 +1525,8 @@ function M.run_query(full_buffer)
     query_api.execute_statement()
   end
 
-  if _G.BottomPanel then
-    _G.BottomPanel.active_mode = 'dbout'
-    if _G.BottomPanel.ensure_precedence then
-      _G.BottomPanel.ensure_precedence()
-    end
+  if _G.BottomPanel and _G.BottomPanel.ensure_precedence then
+    _G.BottomPanel.ensure_precedence()
   end
 
   local ok_lualine, lualine = pcall(require, 'lualine')
@@ -1656,6 +1536,7 @@ function M.run_query(full_buffer)
 end
 
 function M.save_query(force_prompt)
+  ensure_init()
   local buf = vim.api.nvim_get_current_buf()
   local ft = vim.bo[buf].filetype
   if ft == 'sqmeow-drawer' or ft == 'sqmeow-result' or ft == 'dbui' or ft == 'dbout' then
@@ -1665,7 +1546,6 @@ function M.save_query(force_prompt)
   local current_name = vim.fs.normalize(vim.api.nvim_buf_get_name(buf))
   local conns = M.get_all_connections()
   local is_existing_saved = false
-  local existing_db_name = nil
 
   if not force_prompt and current_name ~= '' and vim.fn.filereadable(current_name) == 1 then
     if current_name:sub(1, #sqmeow_scratch_dir) == sqmeow_scratch_dir then
@@ -1733,6 +1613,7 @@ function M.save_query(force_prompt)
       return
     end
 
+    local prev_table = vim.api.nvim_buf_is_valid(buf) and vim.b[buf].sqmeow_table or nil
     pcall(function()
       vim.cmd('edit ' .. vim.fn.fnameescape(scratch_path))
       local new_buf = vim.api.nvim_get_current_buf()
@@ -1740,7 +1621,6 @@ function M.save_query(force_prompt)
       vim.bo[new_buf].buftype = ''
       vim.b[new_buf].db_name = db_name
       vim.b[new_buf].sqmeow_connection = db_name
-      local prev_table = vim.b[buf] and vim.b[buf].sqmeow_table
       if prev_table then
         vim.b[new_buf].sqmeow_table = prev_table
       end
@@ -1758,6 +1638,7 @@ function M.save_query(force_prompt)
 end
 
 function M.select_saved_query()
+  ensure_init()
   local ok_ed, editor = pcall(require, 'sqmeow.ui.editor')
   if not (ok_ed and editor and editor.list) then
     vim.notify('sqmeow editor is not available', vim.log.levels.WARN, { title = 'Database' })
@@ -1777,9 +1658,24 @@ function M.select_saved_query()
     return
   end
 
+  local known = {}
+  for _, c in ipairs(M.get_all_connections()) do
+    known[c.name] = true
+  end
+  local state = sqmeow 'core.state'
+  if state and state.connections then
+    for _, c in pairs(state.connections) do
+      if c and c.name then
+        known[c.name] = true
+      end
+    end
+  end
+
   local items = {}
   for _, p in ipairs(pads) do
-    local db_name = p.db_name or p.name:match '^([^/]+)/'
+    local cand = p.db_name or p.name:match '^([^/]+)/'
+    local base = cand and (cand:match '^([^/]+)/' or cand) or nil
+    local db_name = (cand and (known[cand] or known[base])) and cand or nil
     table.insert(items, {
       text = p.name,
       file = p.path,

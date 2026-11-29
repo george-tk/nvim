@@ -43,8 +43,8 @@ end
 
 local function pretty_json(raw)
   if vim.fn.executable('jq') == 1 then
-    local res = vim.system({ 'jq', '.' }, { stdin = raw, text = true }):wait()
-    if res.code == 0 and res.stdout and res.stdout ~= '' then
+    local res = vim.system({ 'jq', '.' }, { stdin = raw, text = true }):wait(2000)
+    if res and res.code == 0 and res.stdout and res.stdout ~= '' then
       return vim.trim(res.stdout), true
     end
   end
@@ -124,8 +124,8 @@ end
 
 local function pretty_xml(raw)
   if vim.fn.executable('xmllint') == 1 then
-    local res = vim.system({ 'xmllint', '--format', '-' }, { stdin = raw, text = true }):wait()
-    if res.code == 0 and res.stdout and res.stdout ~= '' then
+    local res = vim.system({ 'xmllint', '--format', '-' }, { stdin = raw, text = true }):wait(2000)
+    if res and res.code == 0 and res.stdout and res.stdout ~= '' then
       return vim.trim(res.stdout)
     end
   end
@@ -195,7 +195,26 @@ function M.inspect_current_cell()
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable = false
 
+  local saved_win_opts = nil
+  local win_opts_keys = { 'wrap', 'linebreak', 'spell', 'foldenable', 'foldlevel' }
+  local function restore_ed_win_opts()
+    if not saved_win_opts then
+      return
+    end
+    local snap = saved_win_opts
+    saved_win_opts = nil
+    if ed_win and vim.api.nvim_win_is_valid(ed_win) then
+      for k, v in pairs(snap) do
+        pcall(vim.api.nvim_set_option_value, k, v, { scope = 'local', win = ed_win })
+      end
+    end
+  end
+
   if ed_win and vim.api.nvim_win_is_valid(ed_win) then
+    saved_win_opts = {}
+    for _, k in ipairs(win_opts_keys) do
+      saved_win_opts[k] = vim.api.nvim_get_option_value(k, { scope = 'local', win = ed_win })
+    end
     if vim.fn.exists('&winfixbuf') == 1 then
       vim.wo[ed_win].winfixbuf = false
     end
@@ -211,6 +230,12 @@ function M.inspect_current_cell()
     end
   end
 
+  vim.api.nvim_create_autocmd('BufWipeout', {
+    buffer = buf,
+    once = true,
+    callback = restore_ed_win_opts,
+  })
+
   local function close_inspector()
     if ed_win and vim.api.nvim_win_is_valid(ed_win) and vim.api.nvim_win_get_buf(ed_win) == buf then
       if prev_ed_buf and prev_ed_buf ~= buf and vim.api.nvim_buf_is_valid(prev_ed_buf) then
@@ -221,6 +246,7 @@ function M.inspect_current_cell()
         end)
       end
     end
+    restore_ed_win_opts()
     if vim.api.nvim_buf_is_valid(buf) then
       pcall(vim.api.nvim_buf_delete, buf, { force = true })
     end
@@ -231,7 +257,7 @@ function M.inspect_current_cell()
 
   vim.keymap.set('n', 'q', close_inspector, { buffer = buf, silent = true, nowait = true, desc = 'Close Cell Inspector' })
   vim.keymap.set('n', '<Esc>', close_inspector, { buffer = buf, silent = true, nowait = true, desc = 'Close Cell Inspector' })
-  vim.keymap.set('n', 'y', function()
+  vim.keymap.set('n', 'gy', function()
     vim.fn.setreg('+', formatted)
     vim.fn.setreg('"', formatted)
     vim.notify('Yanked formatted ' .. kind_label .. ' (' .. col_name .. ')', vim.log.levels.INFO, { title = 'Cell Inspector' })
@@ -243,7 +269,7 @@ function M.inspect_current_cell()
   end, { buffer = buf, silent = true, nowait = true, desc = 'Yank minified cell' })
 
   vim.notify(
-    ('%s (%s · %d lines) — q close · y yank · Y minified · za fold'):format(col_name, kind_label, #lines),
+    ('%s (%s · %d lines) — q close · gy yank · Y minified · za fold'):format(col_name, kind_label, #lines),
     vim.log.levels.INFO,
     { title = 'Cell Inspector' }
   )

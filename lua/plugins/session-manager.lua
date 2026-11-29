@@ -111,14 +111,18 @@ return {
       desc = 'Debounced auto-save session on buffer read',
     })
 
-    -- Clean transient buffers before Persistence saves
-    vim.api.nvim_create_autocmd('User', {
+    -- Clean transient buffers and stop timer only on VimLeavePre (never mid-session!)
+    vim.api.nvim_create_autocmd('VimLeavePre', {
       group = group,
-      pattern = 'PersistenceSavePre',
       callback = function()
+        if save_timer then
+          save_timer:stop()
+          save_timer:close()
+          save_timer = nil
+        end
         cleanup_transient_bufs()
       end,
-      desc = 'Clean transient buffers before saving session',
+      desc = 'Clean transient buffers and close save timer before exiting',
     })
 
     -- Clean empty unnamed placeholder buffers and seed buffer ring after session loads

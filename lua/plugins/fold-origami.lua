@@ -1,7 +1,6 @@
 return {
   'chrisgrieser/nvim-origami',
-  enabled = true,
-  event = 'VeryLazy',
+  event = 'BufReadPost',
   opts = {
     foldtext = { enabled = false },
     autoFold = { enabled = false },

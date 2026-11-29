@@ -46,13 +46,26 @@ return {
 
     -- lspkind (tiny)
     'onsails/lspkind.nvim',
-
-    -- LazyDev only for Lua (Neovim config/dev typing help)
-    { 'folke/lazydev.nvim', ft = { 'lua' } },
   },
 
   opts = function()
     local dict_path = vim.fn.expand '~/.config/nvim/dict/en.txt'
+    local lspkind_mod
+
+    local function in_markdown_table()
+      if vim.bo.filetype ~= 'markdown' then
+        return false
+      end
+      local ok, node = pcall(vim.treesitter.get_node)
+      while ok and node do
+        local t = node:type()
+        if t == 'pipe_table' or t == 'table' then
+          return true
+        end
+        node = node:parent()
+      end
+      return false
+    end
 
     ---@type blink.cmp.Config
     return {
@@ -104,14 +117,9 @@ return {
               kind_icon = {
                 ellipsis = false,
                 text = function(ctx)
-                  local lspkind = require 'lspkind'
-                  local icon = lspkind.symbolic(ctx.kind, { mode = 'symbol' })
+                  lspkind_mod = lspkind_mod or require 'lspkind'
+                  local icon = lspkind_mod.symbolic(ctx.kind, { mode = 'symbol' })
                   return (icon or '') .. (ctx.icon_gap or ' ')
-                end,
-              },
-              kind = {
-                highlight = function(ctx)
-                  return 'BlinkCmpKind' .. (ctx.kind or '')
                 end,
               },
             },
@@ -119,68 +127,25 @@ return {
         },
       },
 
-      -- Fuzzy sorting: prioritize local variables, parameters, and snippets over bare keywords
+      -- Exact matches always win, then score (with LSP score_offset boosts), then SQL kind tie-break
       fuzzy = {
         sorts = {
-          -- 0. SQL specific priority: Database metadata (Fields/Columns, Classes/Tables, Modules/Schemas) > Functions > Keywords > Snippets
+          'exact',
+          'score',
           function(a, b)
             local ft = vim.bo.filetype
             if ft ~= 'sql' and ft ~= 'mysql' and ft ~= 'plsql' then
               return nil
             end
-            -- Kind 5: Field (Column), Kind 7: Class (Table), Kind 8: Interface (View), Kind 9: Module (Schema)
             local is_db_a = a.kind == 5 or a.kind == 7 or a.kind == 8 or a.kind == 9
             local is_db_b = b.kind == 5 or b.kind == 7 or b.kind == 8 or b.kind == 9
             if is_db_a ~= is_db_b then
               return is_db_a
             end
-            -- Within database items, prioritize Fields (Columns) over Tables/Schemas
-            if is_db_a and is_db_b then
-              local a_col = a.kind == 5
-              local b_col = b.kind == 5
-              if a_col ~= b_col then
-                return a_col
-              end
-            end
-            -- Prioritize Functions (3) over bare Keywords (14)
-            local a_fn = a.kind == 3
-            local b_fn = b.kind == 3
-            local a_kw = a.kind == 14
-            local b_kw = b.kind == 14
-            if a_fn and b_kw then
-              return true
-            end
-            if b_fn and a_kw then
-              return false
+            if is_db_a and is_db_b and (a.kind == 5) ~= (b.kind == 5) then
+              return a.kind == 5
             end
           end,
-          -- 1. Prioritize Variables (6), Parameters (25), Fields (5), Properties (10)
-          function(a, b)
-            local ft = vim.bo.filetype
-            if ft == 'sql' or ft == 'mysql' or ft == 'plsql' then
-              return nil
-            end
-            local a_var = a.kind == 6 or a.kind == 25 or a.kind == 5 or a.kind == 10
-            local b_var = b.kind == 6 or b.kind == 25 or b.kind == 5 or b.kind == 10
-            if a_var ~= b_var then
-              return a_var
-            end
-          end,
-          -- 2. Prioritize Snippets (15) over bare language Keywords (14)
-          function(a, b)
-            local a_snip = a.kind == 15
-            local b_snip = b.kind == 15
-            local a_kw = a.kind == 14
-            local b_kw = b.kind == 14
-            if a_snip and b_kw then
-              return true
-            end
-            if b_snip and a_kw then
-              return false
-            end
-          end,
-          'exact',
-          'score',
           'sort_text',
         },
       },
@@ -193,17 +158,8 @@ return {
           elseif vim.bo.filetype == 'sql' or vim.bo.filetype == 'mysql' or vim.bo.filetype == 'plsql' then
             return { 'sqmeow', 'sql_keywords', 'lsp', 'snippets', 'buffer' }
           elseif vim.bo.filetype == 'markdown' or vim.bo.filetype == 'text' or vim.bo.filetype == 'gitcommit' then
-            if not (vim.g.markdown_autocomplete_enabled or vim.b.markdown_autocomplete_enabled) then
+            if not (vim.g.markdown_autocomplete_enabled or vim.b.markdown_autocomplete_enabled) or in_markdown_table() then
               return {}
-            end
-            local ok, node = pcall(vim.treesitter.get_node)
-            if ok and node then
-              while node do
-                if node:type() == 'pipe_table' or node:type() == 'table' then
-                  return {}
-                end
-                node = node:parent()
-              end
             end
             local sources = { 'lsp', 'path', 'snippets', 'buffer' }
             if vim.bo.filetype == 'markdown' then
@@ -426,19 +382,11 @@ return {
           end,
           'snippet_forward',
           function()
-            if vim.bo.filetype == 'markdown' then
-              local ok, node = pcall(vim.treesitter.get_node)
-              if ok and node then
-                while node do
-                  if node:type() == 'pipe_table' or node:type() == 'table' then
-                    vim.schedule(function()
-                      vim.cmd 'MkdnTableNextCell'
-                    end)
-                    return true
-                  end
-                  node = node:parent()
-                end
-              end
+            if in_markdown_table() then
+              vim.schedule(function()
+                vim.cmd 'MkdnTableNextCell'
+              end)
+              return true
             end
           end,
           'fallback',
@@ -451,19 +399,11 @@ return {
           end,
           'snippet_backward',
           function()
-            if vim.bo.filetype == 'markdown' then
-              local ok, node = pcall(vim.treesitter.get_node)
-              if ok and node then
-                while node do
-                  if node:type() == 'pipe_table' or node:type() == 'table' then
-                    vim.schedule(function()
-                      vim.cmd 'MkdnTablePrevCell'
-                    end)
-                    return true
-                  end
-                  node = node:parent()
-                end
-              end
+            if in_markdown_table() then
+              vim.schedule(function()
+                vim.cmd 'MkdnTablePrevCell'
+              end)
+              return true
             end
           end,
           'fallback',

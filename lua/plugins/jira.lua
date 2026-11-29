@@ -96,18 +96,21 @@ return {
       desc = 'Jira Auth / Login',
     },
   },
-  opts = {
-    jira = {
-      api_version = '3',
-      limit = 200,
-      logging = false,
-    },
-    queries = {
-      ['My Tasks'] = 'project = "%s" AND assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC',
-      ['Board'] = require('utils.jira-picker').AGILE_BOARD_JQL,
-      ['Backlog'] = require('utils.jira-picker').AGILE_BACKLOG_JQL,
-    },
-  },
+  opts = function()
+    local picker = require('utils.jira-picker')
+    return {
+      jira = {
+        api_version = '3',
+        limit = 200,
+        logging = false,
+      },
+      queries = {
+        ['My Tasks'] = 'project = "%s" AND assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC',
+        ['Board'] = picker.AGILE_BOARD_JQL,
+        ['Backlog'] = picker.AGILE_BACKLOG_JQL,
+      },
+    }
+  end,
   config = function(_, opts)
     require('jira').setup(opts)
 
@@ -220,6 +223,13 @@ return {
 
     -- 2. Capture `created` from Jira search responses (sprint.lua strips it)
     local issue_meta_cache = {}
+    local orig_refresh_view = board.refresh_view
+    if orig_refresh_view then
+      board.refresh_view = function(...)
+        issue_meta_cache = {}
+        return orig_refresh_view(...)
+      end
+    end
     local orig_search_issues = jira_api.search_issues
     jira_api.search_issues = function(jql, page_token, max_results, fields, callback, project_key)
       if not fields then
@@ -324,7 +334,7 @@ return {
       if not y then
         return nil
       end
-      local ts = os.time({
+      local local_ts = os.time({
         year = tonumber(y),
         month = tonumber(m),
         day = tonumber(d),
@@ -332,9 +342,21 @@ return {
         min = tonumber(M),
         sec = tonumber(S),
       })
-      if not ts then
+      if not local_ts then
         return nil
       end
+      local lsign, lh, lm = tostring(os.date('%z', local_ts)):match('^([+-])(%d%d)(%d%d)$')
+      local local_offset = lsign and ((lsign == '-' and -1 or 1) * (tonumber(lh) * 3600 + tonumber(lm) * 60)) or 0
+      local tz_offset = local_offset
+      if created:match('Z$') then
+        tz_offset = 0
+      else
+        local sign, oh, om = created:match('([+-])(%d%d):?(%d%d)$')
+        if sign then
+          tz_offset = (sign == '-' and -1 or 1) * (tonumber(oh) * 3600 + tonumber(om) * 60)
+        end
+      end
+      local ts = local_ts + local_offset - tz_offset
       return math.max(0, math.floor((os.time() - ts) / 86400))
     end
 
@@ -408,11 +430,7 @@ return {
       return out
     end
 
-    local function render_tab_header()
-      local buf = bstate.buf
-      if not (buf and vim.api.nvim_buf_is_valid(buf)) then
-        return
-      end
+    local function build_tab_header()
       local current = active_tab_id(bstate)
       local header = '  '
       local hls = {}
@@ -447,6 +465,16 @@ return {
         })
       end
 
+      return header, hls
+    end
+
+    local function render_tab_header()
+      local buf = bstate.buf
+      if not (buf and vim.api.nvim_buf_is_valid(buf)) then
+        return
+      end
+      local header, hls = build_tab_header()
+
       vim.api.nvim_set_option_value('modifiable', true, { buf = buf })
       vim.api.nvim_buf_set_lines(buf, 0, 2, false, { header, '' })
       vim.api.nvim_set_option_value('modifiable', false, { buf = buf })
@@ -459,11 +487,7 @@ return {
       end
     end
 
-    local function render_custom_issue_line(node, depth, row, align_col)
-      local buf = bstate.buf
-      if not (buf and vim.api.nvim_buf_is_valid(buf)) then
-        return
-      end
+    local function format_issue_line(node, depth, row, align_col)
       local indent = ('    '):rep(depth - 1)
       local icon, icon_hl = issue_type_icon(node.type)
       local expand_icon = ' '
@@ -509,7 +533,7 @@ return {
       local hls = {}
       local function add_hl(sc, text, hl)
         if #text > 0 then
-          table.insert(hls, { start_col = sc, end_col = sc + #text, hl = hl })
+          table.insert(hls, { row = row, start_col = sc, end_col = sc + #text, hl = hl })
         end
       end
 
@@ -531,17 +555,7 @@ return {
       rc = rc + #pad_right(ass_str, COL_MAX.ASSIGNEE) + 2
       add_hl(rc, status_str, status_hl)
 
-      vim.api.nvim_buf_clear_namespace(buf, bstate.ns, row, row + 1)
-      vim.api.nvim_set_option_value('modifiable', true, { buf = buf })
-      vim.api.nvim_buf_set_lines(buf, row, row + 1, false, { full_line })
-      vim.api.nvim_set_option_value('modifiable', false, { buf = buf })
-
-      for _, h in ipairs(hls) do
-        pcall(vim.api.nvim_buf_set_extmark, buf, bstate.ns, row, h.start_col, {
-          end_col = h.end_col,
-          hl_group = h.hl,
-        })
-      end
+      return full_line, hls
     end
 
     local function compute_align_col(issues)
@@ -565,66 +579,74 @@ return {
     end
 
     board_render.render_issue_tree = function(issues, view, depth, row, align_col)
-      depth = depth or 1
-      if not row then
-        row = 2
+      local buf = bstate.buf
+      if not (buf and vim.api.nvim_buf_is_valid(buf)) then
+        return 0
       end
 
-      if depth == 1 then
-        bstate.line_map = {}
-        bstate.jql_line = nil
-        bstate.query_map = {}
-        render_tab_header()
-        issues = filter_tree(issues, active_filter:lower())
-        align_col = compute_align_col(issues)
-        if #(issues or {}) == 0 and active_filter ~= '' then
-          vim.api.nvim_set_option_value('modifiable', true, { buf = bstate.buf })
-          vim.api.nvim_buf_set_lines(bstate.buf, 2, -1, false, { '  No tickets matching "' .. active_filter .. '" (press F to clear filter)' })
-          vim.api.nvim_set_option_value('modifiable', false, { buf = bstate.buf })
-          return 3
-        end
-      end
+      bstate.line_map = {}
+      bstate.jql_line = nil
+      bstate.query_map = {}
 
-      local local_divider_drawn = false
-      for i, node in ipairs(issues or {}) do
-        if depth == 1 and node.is_local and not local_divider_drawn then
-          local_divider_drawn = true
-          local sep_lines = {}
-          if i > 1 then
-            table.insert(sep_lines, '')
+      local header, hls = build_tab_header()
+      local lines = { header, '' }
+      issues = filter_tree(issues, active_filter:lower())
+      align_col = align_col or compute_align_col(issues)
+
+      if #(issues or {}) == 0 and active_filter ~= '' then
+        table.insert(lines, '  No tickets matching "' .. active_filter .. '" (press F to clear filter)')
+      else
+        local total_w = vim.api.nvim_win_get_width(bstate.win or 0)
+        local local_divider_drawn = false
+
+        local function collect(nodes, d)
+          for i, node in ipairs(nodes or {}) do
+            if d == 1 and node.is_local and not local_divider_drawn then
+              local_divider_drawn = true
+              if i > 1 then
+                table.insert(lines, '')
+              end
+              local label = '  ── Local Tasks '
+              local rule_len = math.max(4, total_w - vim.fn.strdisplaywidth(label) - 2)
+              local sep_line = label .. ('─'):rep(rule_len)
+              local label_row = #lines
+              table.insert(lines, sep_line)
+              table.insert(lines, '')
+              table.insert(hls, { row = label_row, start_col = 0, end_col = #sep_line, hl = 'Comment' })
+            elseif d == 1 and i > 1 then
+              table.insert(lines, '')
+            end
+
+            local r = #lines
+            bstate.line_map[r] = node
+            local full_line, line_hls = format_issue_line(node, d, r, align_col)
+            table.insert(lines, full_line)
+            for _, h in ipairs(line_hls) do
+              table.insert(hls, h)
+            end
+
+            if node.children and #node.children > 0 and node.expanded then
+              collect(node.children, d + 1)
+            end
           end
-          local total_w = vim.api.nvim_win_get_width(bstate.win or 0)
-          local label = '  ── Local Tasks '
-          local rule_len = math.max(4, total_w - vim.fn.strdisplaywidth(label) - 2)
-          local sep_line = label .. ('─'):rep(rule_len)
-          table.insert(sep_lines, sep_line)
-          table.insert(sep_lines, '')
-          vim.api.nvim_set_option_value('modifiable', true, { buf = bstate.buf })
-          vim.api.nvim_buf_set_lines(bstate.buf, row, row + #sep_lines, false, sep_lines)
-          vim.api.nvim_set_option_value('modifiable', false, { buf = bstate.buf })
-          local label_row = row + (i > 1 and 1 or 0)
-          pcall(vim.api.nvim_buf_set_extmark, bstate.buf, bstate.ns, label_row, 0, {
-            end_col = #sep_line,
-            hl_group = 'Comment',
-          })
-          row = row + #sep_lines
-        elseif depth == 1 and i > 1 then
-          vim.api.nvim_set_option_value('modifiable', true, { buf = bstate.buf })
-          vim.api.nvim_buf_set_lines(bstate.buf, row, row + 1, false, { '' })
-          vim.api.nvim_set_option_value('modifiable', false, { buf = bstate.buf })
-          row = row + 1
         end
 
-        bstate.line_map[row] = node
-        render_custom_issue_line(node, depth, row, align_col)
-        row = row + 1
-
-        if node.children and #node.children > 0 and node.expanded then
-          row = board_render.render_issue_tree(node.children, view, depth + 1, row, align_col)
-        end
+        collect(issues, depth or 1)
       end
 
-      if depth == 1 and bstate.win and vim.api.nvim_win_is_valid(bstate.win) and #(issues or {}) > 0 then
+      vim.api.nvim_buf_clear_namespace(buf, bstate.ns, 0, -1)
+      vim.api.nvim_set_option_value('modifiable', true, { buf = buf })
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      vim.api.nvim_set_option_value('modifiable', false, { buf = buf })
+
+      for _, h in ipairs(hls) do
+        pcall(vim.api.nvim_buf_set_extmark, buf, bstate.ns, h.row, h.start_col, {
+          end_col = h.end_col,
+          hl_group = h.hl,
+        })
+      end
+
+      if bstate.win and vim.api.nvim_win_is_valid(bstate.win) and #(issues or {}) > 0 then
         local first_row = nil
         for r in pairs(bstate.line_map) do
           if not first_row or r < first_row then
@@ -639,7 +661,7 @@ return {
         end
       end
 
-      return row
+      return #lines
     end
 
     board_render.render_help = function()
@@ -809,7 +831,7 @@ return {
         end
       end
 
-      vim.keymap.set('n', 'l', function()
+      local function open_ticket()
         local node = bhelper.get_node_at_cursor()
         if not (node and node.key) then
           return
@@ -825,21 +847,9 @@ return {
         else
           board.read_task()
         end
-      end, map_opts('View ticket'))
-      vim.keymap.set('n', 'gd', function()
-        local node = bhelper.get_node_at_cursor()
-        if node and local_tickets.is_local_key(node.key) then
-          local_tickets.open_viewer(node.key, bstate.win, {
-            style_win = style_jira_win,
-            on_change = function()
-              board.refresh_view()
-            end,
-            on_close = return_to_board,
-          })
-        else
-          board.read_task()
-        end
-      end, map_opts('View ticket'))
+      end
+      vim.keymap.set('n', 'l', open_ticket, map_opts('View ticket'))
+      vim.keymap.set('n', 'gd', open_ticket, map_opts('View ticket'))
       vim.keymap.set('n', 'ge', function()
         local node = bhelper.get_node_at_cursor()
         if node and local_tickets.is_local_key(node.key) then
@@ -904,7 +914,6 @@ return {
           if bstate.buf and vim.api.nvim_buf_is_valid(bstate.buf) and bstate.current_view ~= 'Help' then
             board_render.clear(bstate.buf)
             board_render.render_issue_tree(bstate.tree or {}, bstate.current_view)
-            board.setup_keymaps()
           end
         end)
       end, map_opts('Filter tickets in panel'))
@@ -916,7 +925,6 @@ return {
         if bstate.buf and vim.api.nvim_buf_is_valid(bstate.buf) and bstate.current_view ~= 'Help' then
           board_render.clear(bstate.buf)
           board_render.render_issue_tree(bstate.tree or {}, bstate.current_view)
-          board.setup_keymaps()
         end
       end, map_opts('Clear ticket filter'))
       vim.keymap.set('n', '/', function()

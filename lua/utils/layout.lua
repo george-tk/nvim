@@ -28,8 +28,128 @@ local BottomPanel = {
 local last_editor_win = nil
 
 -------------------------------------------------------------------------------
+-- Shared Helpers (Pill Rendering, Focus, Refresh, OpenCode Config)
+-------------------------------------------------------------------------------
+
+local lualine_hl_mod = nil
+
+local function get_lualine_hl()
+  if lualine_hl_mod == nil then
+    local ok, mod = pcall(require, 'lualine.highlight')
+    lualine_hl_mod = ok and mod or false
+  end
+  return lualine_hl_mod or nil
+end
+
+--- Resolve mode-aware Lualine pill highlight groups
+---@param active_fallback? string
+---@param inactive_fallback? string
+---@return { active: string, inactive: string, active_cap: string, active_num: string }
+function Layout.get_pill_highlights(active_fallback, inactive_fallback)
+  local res = {
+    active = active_fallback or 'BufferRingActive',
+    inactive = inactive_fallback or 'BufferRingInactive',
+    active_cap = 'LualinePillCapActive_normal',
+    active_num = 'LualinePillNumActive_normal',
+  }
+  local hl = get_lualine_hl()
+  if hl and hl.get_mode_suffix then
+    local suffix = hl.get_mode_suffix()
+    local a_name = 'lualine_a' .. suffix
+    if vim.fn.hlexists(a_name) == 1 then
+      res.active = a_name
+    end
+    local b_name = 'lualine_b' .. suffix
+    if vim.fn.hlexists(b_name) == 1 then
+      res.inactive = b_name
+    end
+    local cap_name = 'LualinePillCapActive' .. suffix
+    if vim.fn.hlexists(cap_name) == 1 then
+      res.active_cap = cap_name
+    end
+    local num_name = 'LualinePillNumActive' .. suffix
+    if vim.fn.hlexists(num_name) == 1 then
+      res.active_num = num_name
+    end
+  end
+  return res
+end
+
+--- Render a rounded Lualine statusline pill from a list of entries
+---@param entries { is_active: boolean, is_empty?: boolean, text: string }[]
+---@param active_cap? string
+---@return string
+function Layout.render_pill(entries, active_cap)
+  if #entries == 0 then
+    return ''
+  end
+  active_cap = active_cap or Layout.get_pill_highlights().active_cap
+  local left_cap_hl = entries[1].is_active and active_cap or 'LualinePillCap'
+  local right_cap_hl = entries[#entries].is_active and active_cap or 'LualinePillCap'
+
+  local parts = {}
+  for idx, entry in ipairs(entries) do
+    table.insert(parts, entry.text)
+    if idx < #entries then
+      local next_entry = entries[idx + 1]
+      if entry.is_empty or next_entry.is_empty or (not entry.is_active and not next_entry.is_active) then
+        table.insert(parts, '%#LualinePillSep#|%*')
+      end
+    end
+  end
+
+  return string.format('%%#%s#%%*%s%%#%s#%%*', left_cap_hl, table.concat(parts, ''), right_cap_hl)
+end
+
+local function refresh_lualine(invalidate_tracker)
+  pcall(function()
+    if invalidate_tracker then
+      require('utils.terminal-tracker').invalidate()
+    end
+    require('lualine').refresh()
+  end)
+end
+
+local function get_opencode_cmd()
+  local binary = vim.fn.exepath 'opencode'
+  if binary == '' then
+    local fallback = vim.fn.expand '~/.opencode/bin/opencode'
+    if (vim.uv or vim.loop).fs_stat(fallback) then
+      binary = fallback
+    else
+      binary = 'opencode'
+    end
+  end
+  return binary .. ' --port --agent plan'
+end
+
+local function get_opencode_env()
+  local agents_dir = vim.fn.stdpath 'config' .. '/.agents'
+  if not (vim.uv or vim.loop).fs_stat(agents_dir) then
+    return nil
+  end
+  return {
+    OPENCODE_CONFIG_CONTENT = vim.json.encode {
+      skills = { agents_dir .. '/skills' },
+      instructions = {
+        agents_dir .. '/rules/ponytail.md',
+        agents_dir .. '/rules/caveman.md',
+      },
+    },
+  }
+end
+
+-------------------------------------------------------------------------------
 -- Window Classification & Detection Helpers
 -------------------------------------------------------------------------------
+
+local function get_explorer_pickers()
+  if not (Snacks and Snacks.picker and Snacks.picker.get) then
+    return nil
+  end
+  local ok, pickers = pcall(Snacks.picker.get, { source = 'explorer' })
+  return ok and pickers or nil
+end
 
 local function get_win_info(win)
   win = win or vim.api.nvim_get_current_win()
@@ -56,10 +176,8 @@ local function get_win_info(win)
     -- so floats only count as the Explorer when they belong to the Explorer picker itself
     -- (other floating pickers like <leader>ff must not hijack the Right Panel zone).
     or (is_float and is_snacks_ft and (function()
-      local ok_sp, pickers = pcall(function()
-        return Snacks.picker.get { source = 'explorer' }
-      end)
-      if not (ok_sp and pickers) then
+      local pickers = get_explorer_pickers()
+      if not pickers then
         return false
       end
       for _, p in ipairs(pickers) do
@@ -94,7 +212,7 @@ local function get_win_info(win)
   local is_dockyard = not is_float
     and ((ptype == 'dockyard') or (ft == 'dockyard' or ft == 'dockyard-logs' or ft == 'dockyard-files' or ft == 'dockyard_popup'))
   local is_grugfar = not is_float and ((ptype == 'grugfar') or (ft == 'grug-far'))
-  local is_jira = not is_float and ((ptype == 'jira') or (ft == 'jira-board') or (bname:find('Jira: ', 1, true) ~= nil) or (bname:find('Jira Edit: ', 1, true) ~= nil))
+  local is_jira = not is_float and ((ptype == 'jira') or (ft == 'jira-board') or (bname:find('jira: ', 1, true) ~= nil) or (bname:find('jira edit: ', 1, true) ~= nil))
 
   -- Right panel zone takes absolute precedence over bottom terminal
   if is_explorer or is_dbui or is_opencode or is_neogit or is_dockyard or is_grugfar or is_jira or zone == 'right' then
@@ -110,16 +228,19 @@ local function get_win_info(win)
       is_dockyard = is_dockyard,
       is_grugfar = is_grugfar,
       is_jira = is_jira,
+      is_dbout = false,
+      is_qf = false,
       is_terminal = false,
       is_editor = false,
     }
   end
 
-  local is_dbout = (ptype == 'dbout') or (ft == 'dbout' or ft == 'sqmeow-result' or bname:find 'sqmeow://result' ~= nil)
-  local is_qf = (ptype == 'qf') or (ft == 'qf' or vim.bo[buf].buftype == 'quickfix')
+  local is_dbout = (ptype == 'dbout')
+    or ((ft == 'dbout' or ft == 'sqmeow-result' or bname:find 'sqmeow://result' ~= nil) and ft ~= 'sqmeow-drawer' and not bname:find 'drawer')
+  local is_qf = (ptype == 'qf') or (ft == 'qf' or bt == 'quickfix')
   local is_term = not is_float
     and ft ~= 'NeogitConsole'
-    and ((ptype == 'terminal') or (ft == 'snacks_terminal' or ft == 'terminal' or vim.bo[buf].buftype == 'terminal' or bname:find 'term://' ~= nil))
+    and ((ptype == 'terminal') or (ft == 'snacks_terminal' or ft == 'terminal' or bt == 'terminal' or bname:find 'term://' ~= nil))
   local is_terminal = (zone == 'bottom') or is_dbout or is_qf or is_term
 
   local is_editor = not is_float and not is_terminal and ft ~= 'snacks_dashboard' and ft ~= 'NeogitConsole'
@@ -136,6 +257,8 @@ local function get_win_info(win)
     is_dockyard = false,
     is_grugfar = false,
     is_jira = false,
+    is_dbout = is_dbout,
+    is_qf = is_qf,
     is_terminal = is_terminal,
     is_editor = is_editor,
   }
@@ -209,6 +332,99 @@ local function get_editor_win()
   return nil
 end
 
+local function focus_editor()
+  local ed = get_editor_win()
+  if ed and vim.api.nvim_win_is_valid(ed) then
+    vim.api.nvim_set_current_win(ed)
+  end
+  return ed
+end
+
+-------------------------------------------------------------------------------
+-- Right Panel Registry (Single Source of Truth for the 7 Right Panels)
+-------------------------------------------------------------------------------
+
+local RIGHT_PANEL_ORDER = { 'explorer', 'dbui', 'opencode', 'neogit', 'dockyard', 'grugfar', 'jira' }
+
+local RIGHT_PANELS = {
+  explorer = {
+    info_key = 'is_explorer',
+    label = '󰙅',
+    default_width = function()
+      return 35
+    end,
+    winfixbuf = true,
+  },
+  dbui = {
+    info_key = 'is_dbui',
+    label = '󰆼',
+    default_width = function()
+      return 35
+    end,
+    winfixbuf = true,
+  },
+  opencode = {
+    info_key = 'is_opencode',
+    label = '󰚩',
+    is_running = function()
+      return _G.OpencodePromptRunning == true
+    end,
+    default_width = function()
+      return math.max(45, math.floor(vim.o.columns * 0.38))
+    end,
+    winfixbuf = true,
+  },
+  neogit = {
+    info_key = 'is_neogit',
+    label = '󰊢',
+    default_width = function()
+      return math.max(60, math.floor(vim.o.columns * 0.48))
+    end,
+    winfixbuf = false,
+    wrap = true,
+    ensure_on_focus = true,
+  },
+  dockyard = {
+    info_key = 'is_dockyard',
+    label = '󰡨',
+    default_width = function()
+      return math.max(60, math.floor(vim.o.columns * 0.48))
+    end,
+    winfixbuf = false,
+    ensure_on_focus = true,
+  },
+  grugfar = {
+    info_key = 'is_grugfar',
+    label = '󰛔',
+    default_width = function()
+      return math.max(56, math.floor(vim.o.columns * 0.45))
+    end,
+    winfixbuf = false,
+    wrap = true,
+    ensure_on_focus = true,
+  },
+  jira = {
+    info_key = 'is_jira',
+    label = '',
+    default_width = function()
+      return math.max(96, math.floor(vim.o.columns * 0.55))
+    end,
+    winfixbuf = false,
+  },
+}
+
+local function get_right_panel_mode(info)
+  if not info then
+    return nil
+  end
+  for _, mode in ipairs(RIGHT_PANEL_ORDER) do
+    if info[RIGHT_PANELS[mode].info_key] then
+      return mode
+    end
+  end
+  return nil
+end
+
 -------------------------------------------------------------------------------
 -- Layout Geometry, Sizing & Precedence
 -------------------------------------------------------------------------------
@@ -219,18 +435,13 @@ local function equalize_splits()
   end
   local editor_wins = {}
   local bottom_wins = {}
-  local sidebar_w = 0
-  local has_sidebar = false
 
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(w) then
       local cfg = vim.api.nvim_win_get_config(w)
       if not cfg.relative or cfg.relative == '' then
         local info = get_win_info(w)
-        if is_right_panel(info) then
-          has_sidebar = true
-          sidebar_w = math.max(sidebar_w, vim.api.nvim_win_get_width(w))
-        elseif info.is_terminal then
+        if info.is_terminal then
           table.insert(bottom_wins, w)
         elseif info.is_editor then
           table.insert(editor_wins, w)
@@ -238,8 +449,6 @@ local function equalize_splits()
       end
     end
   end
-
-  local avail_w = vim.o.columns - (has_sidebar and (sidebar_w + 1) or 0)
 
   local function balance_group(wins, has_custom_flag)
     if #wins <= 1 then
@@ -274,15 +483,13 @@ local function equalize_splits()
     if not has_custom_flag then
       local target = math.floor(net_w / n)
       for i = 1, n - 1 do
-        local w = col_map[cols[i]]
-        pcall(vim.api.nvim_win_set_width, w, target)
+        pcall(vim.api.nvim_win_set_width, col_map[cols[i]], target)
       end
     else
       for i = 1, n - 1 do
         local w = col_map[cols[i]]
         local r = vim.w[w].custom_split_ratio or (1 / n)
-        local target = math.max(12, math.floor(net_w * r))
-        pcall(vim.api.nvim_win_set_width, w, target)
+        pcall(vim.api.nvim_win_set_width, w, math.max(12, math.floor(net_w * r)))
       end
     end
   end
@@ -320,8 +527,7 @@ local function equalize_splits()
             for i = 1, #stack - 1 do
               local w = stack[i].win
               local r = vim.w[w].custom_height_ratio or (1 / #stack)
-              local target = math.max(4, math.floor(net_h * r))
-              pcall(vim.api.nvim_win_set_height, w, target)
+              pcall(vim.api.nvim_win_set_height, w, math.max(4, math.floor(net_h * r)))
             end
           end
         end
@@ -332,19 +538,6 @@ local function equalize_splits()
   balance_group(editor_wins, RightPanel.has_custom_editor_widths)
   balance_heights(editor_wins)
   balance_group(bottom_wins, RightPanel.has_custom_bottom_widths)
-end
-
-local function get_opencode_cmd()
-  local binary = vim.fn.exepath 'opencode'
-  if binary == '' then
-    local fallback = vim.fn.expand '~/.opencode/bin/opencode'
-    if (vim.uv or vim.loop).fs_stat(fallback) then
-      binary = fallback
-    else
-      binary = 'opencode'
-    end
-  end
-  return binary .. ' --port --agent plan'
 end
 
 local function get_single_editor_column_bottom_win()
@@ -490,24 +683,10 @@ local function ensure_right_sidebar_precedence()
           vim.cmd 'wincmd L'
         end
       end
-      local info = get_win_info(r_win)
+      local mode = get_right_panel_mode(get_win_info(r_win)) or 'explorer'
+      local spec = RIGHT_PANELS[mode]
       local custom = RightPanel.custom_widths or {}
-      local width
-      if info.is_neogit then
-        width = custom['neogit'] or math.max(60, math.floor(vim.o.columns * 0.48))
-      elseif info.is_dockyard then
-        width = custom['dockyard'] or math.max(60, math.floor(vim.o.columns * 0.48))
-      elseif info.is_grugfar then
-        width = custom['grugfar'] or math.max(56, math.floor(vim.o.columns * 0.45))
-      elseif info.is_jira then
-        width = custom['jira'] or math.max(96, math.floor(vim.o.columns * 0.55))
-      elseif info.is_opencode then
-        width = custom['opencode'] or math.max(45, math.floor(vim.o.columns * 0.38))
-      elseif info.is_dbui then
-        width = custom['dbui'] or 35
-      else
-        width = custom['explorer'] or 35
-      end
+      local width = custom[mode] or spec.default_width()
       if vim.api.nvim_win_get_width(r_win) ~= width then
         vim.cmd('vertical resize ' .. width)
       end
@@ -526,10 +705,8 @@ local function ensure_right_sidebar_precedence()
     end
 
     -- Keep Snacks Explorer child floats synced with the docked root width
-    local ok_sp, pickers = pcall(function()
-      return Snacks.picker.get { source = 'explorer' }
-    end)
-    if ok_sp and pickers then
+    local pickers = get_explorer_pickers()
+    if pickers then
       for _, p in ipairs(pickers) do
         if p.layout and p.layout.update then
           pcall(function()
@@ -558,13 +735,6 @@ local function reset_window_layout()
     if vim.api.nvim_win_is_valid(win) then
       vim.w[win].custom_split_ratio = nil
       vim.w[win].custom_height_ratio = nil
-    end
-  end
-
-  ensure_right_sidebar_precedence()
-
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if vim.api.nvim_win_is_valid(win) then
       local cfg = vim.api.nvim_win_get_config(win)
       if (not cfg.relative or cfg.relative == '') and get_win_info(win).is_terminal then
         pcall(vim.api.nvim_win_set_height, win, default_bot_height)
@@ -572,7 +742,7 @@ local function reset_window_layout()
     end
   end
 
-  equalize_splits()
+  ensure_right_sidebar_precedence()
   vim.notify('Window layout reset & balanced', vim.log.levels.INFO, { title = 'Layout' })
 end
 
@@ -606,7 +776,7 @@ local function try_wincmd(dir)
 end
 
 -------------------------------------------------------------------------------
--- Unified Right-Side Panel Manager (Explorer | DBUI | OpenCode AI)
+-- Unified Right-Side Panel Manager
 -------------------------------------------------------------------------------
 
 function RightPanel.close_all()
@@ -615,10 +785,8 @@ function RightPanel.close_all()
   -- Close Snacks File Explorer picker if open
   -- Close child floats (preview, list, input) before `p:close()` closes the docked root split,
   -- preventing Neovim from briefly flashing orphaned floats at column 0 (left side).
-  local ok, pickers = pcall(function()
-    return Snacks.picker.get { source = 'explorer' }
-  end)
-  if ok and pickers and #pickers > 0 then
+  local pickers = get_explorer_pickers()
+  if pickers and #pickers > 0 then
     for _, p in ipairs(pickers) do
       for _, part in ipairs { p.preview, p.input, p.list } do
         local pw = part and part.win and part.win.win
@@ -670,13 +838,14 @@ function RightPanel.close_all()
   end
 
   -- Close visible OpenCode terminal without killing background session
-  local opencode_cmd = get_opencode_cmd()
-  local opencode_term = Snacks.terminal.get(opencode_cmd, { create = false })
-  if opencode_term and opencode_term.win and vim.api.nvim_win_is_valid(opencode_term.win) then
-    pcall(function()
-      opencode_term:hide()
-    end)
-    closed = true
+  if Snacks and Snacks.terminal and Snacks.terminal.get then
+    local ok_oc, opencode_term = pcall(Snacks.terminal.get, get_opencode_cmd(), { create = false })
+    if ok_oc and opencode_term and opencode_term.win and vim.api.nvim_win_is_valid(opencode_term.win) then
+      pcall(function()
+        opencode_term:hide()
+      end)
+      closed = true
+    end
   end
 
   -- Close visible Neogit status buffer and any Neogit sub-buffers cleanly
@@ -707,12 +876,12 @@ function RightPanel.close_all()
     end)
   end
 
-  -- Fallback: check all open windows for any lingering right-side panels or auxiliary floats
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
+  -- Fallback: check all open windows in current tab for any lingering right-side panels or auxiliary floats
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(win) then
       local buf = vim.api.nvim_win_get_buf(win)
       local ft = vim.bo[buf].filetype
-      local bname = vim.api.nvim_buf_get_name(win and buf or 0):lower()
+      local bname = vim.api.nvim_buf_get_name(buf):lower()
       local info = get_win_info(win)
       if is_right_panel(info) or ft == 'grug-far-help' or ft == 'grug-far-history' then
         pcall(vim.api.nvim_win_close, win, true)
@@ -731,224 +900,288 @@ end
 local function ensure_explorer_git_ready(cwd)
   local ok, git = pcall(require, 'snacks.explorer.git')
   if ok and git and git.update then
-    local target_cwd = cwd or vim.fn.getcwd()
-    pcall(git.update, target_cwd, { untracked = true })
+    pcall(git.update, cwd or vim.fn.getcwd(), { untracked = true })
   end
 end
 
-function RightPanel.open_explorer(no_toggle)
-  local info = get_win_info()
-  if info.is_explorer then
-    if no_toggle then
-      return
-    end
-    RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed then
-      vim.api.nvim_set_current_win(ed)
-    end
-    return
-  end
-
-  local existing_exp = find_win_type 'is_explorer'
-  if existing_exp and vim.api.nvim_win_is_valid(existing_exp) then
-    RightPanel.active_mode = 'explorer'
-    vim.api.nvim_set_current_win(existing_exp)
-    pcall(function()
-      require('lualine').refresh()
-    end)
-    return
-  end
-
-  RightPanel.close_all()
-  RightPanel.active_mode = 'explorer'
-
-  local ed = get_editor_win()
-  if ed and vim.api.nvim_win_is_valid(ed) then
-    vim.api.nvim_set_current_win(ed)
-  end
-
-  ensure_explorer_git_ready()
-
-  local width_opt = (RightPanel.custom_widths and RightPanel.custom_widths['explorer']) or 35
-
-  Snacks.explorer {
-    hidden = true,
-    ignored = true,
-    layout = { layout = { position = 'right', width = width_opt } },
-    jump = { close = false },
-  }
+local function schedule_precedence_and_lualine()
   vim.schedule(function()
     ensure_right_sidebar_precedence()
-    pcall(function()
-      require('lualine').refresh()
-    end)
+    refresh_lualine()
   end)
 end
 
-function RightPanel.open_dbui(no_toggle)
-  local info = get_win_info()
-  if info.is_dbui then
-    if no_toggle then
-      return
+local function apply_grugfar_prefills(prefills)
+  pcall(function()
+    local inst = require('grug-far').get_instance 'right_panel'
+    if inst then
+      inst:update_input_values(prefills, false)
+      inst:search()
     end
-    RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed then
-      vim.api.nvim_set_current_win(ed)
-    end
-    return
-  end
-
-  local existing_dbui = find_win_type 'is_dbui'
-  if existing_dbui and vim.api.nvim_win_is_valid(existing_dbui) then
-    RightPanel.active_mode = 'dbui'
-    vim.api.nvim_set_current_win(existing_dbui)
-    pcall(function()
-      require('lualine').refresh()
-    end)
-    return
-  end
-
-  RightPanel.close_all()
-  RightPanel.active_mode = 'dbui'
-
-  if _G.DatabaseUtils and _G.DatabaseUtils.open_drawer then
-    _G.DatabaseUtils.open_drawer()
-  elseif vim.fn.exists ':Sqmeow' == 2 then
-    vim.cmd 'Sqmeow drawer'
-  elseif vim.fn.exists ':DBUI' == 2 then
-    vim.cmd 'DBUI'
-  end
-  vim.schedule(function()
-    ensure_right_sidebar_precedence()
-    pcall(function()
-      require('lualine').refresh()
-    end)
   end)
 end
 
-function RightPanel.open_opencode(no_toggle, opts)
-  local focus = not (opts and opts.focus == false)
-  local info = get_win_info()
-  if info.is_opencode then
-    if no_toggle then
-      if focus then
-        vim.cmd 'startinsert'
+local function style_deferred_right_win(info_key, panel_type, on_styled)
+  local function apply()
+    local win = find_win_type(info_key)
+    if win and vim.api.nvim_win_is_valid(win) then
+      local buf = vim.api.nvim_win_get_buf(win)
+      vim.b[buf].panel_zone = 'right'
+      vim.b[buf].panel_type = panel_type
+      vim.bo[buf].buflisted = false
+      vim.wo[win].spell = false
+      vim.wo[win].wrap = true
+      vim.wo[win].linebreak = true
+      vim.wo[win].breakindent = true
+      vim.wo[win].winfixbuf = false
+      vim.wo[win].winfixwidth = true
+      ensure_right_sidebar_precedence()
+      on_styled(win)
+      refresh_lualine()
+      return true
+    end
+    return false
+  end
+
+  if not apply() then
+    vim.schedule(function()
+      if not apply() then
+        vim.defer_fn(apply, 60)
       end
-      return
-    end
-    RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed then
-      vim.api.nvim_set_current_win(ed)
-    end
-    return
-  end
-
-  local existing_oc = find_win_type 'is_opencode'
-  if existing_oc and vim.api.nvim_win_is_valid(existing_oc) then
-    RightPanel.active_mode = 'opencode'
-    if focus then
-      focus_panel_win(existing_oc)
-    end
-    pcall(function()
-      require('lualine').refresh()
     end)
-    return
   end
-
-  RightPanel.close_all()
-  RightPanel.active_mode = 'opencode'
-
-  local ed = get_editor_win()
-  if ed and vim.api.nvim_win_is_valid(ed) then
-    vim.api.nvim_set_current_win(ed)
-  end
-
-  local width_opt = (RightPanel.custom_widths and RightPanel.custom_widths['opencode']) or 0.38
-  local cmd = get_opencode_cmd()
-
-  local agents_dir = vim.fn.stdpath 'config' .. '/.agents'
-  local opencode_env = (vim.uv or vim.loop).fs_stat(agents_dir) and {
-    OPENCODE_CONFIG_CONTENT = vim.json.encode {
-      skills = { agents_dir .. '/skills' },
-      instructions = {
-        agents_dir .. '/rules/ponytail.md',
-        agents_dir .. '/rules/caveman.md',
-      },
-    },
-  } or nil
-
-  local term = Snacks.terminal.get(cmd, {
-    create = true,
-    start_insert = false,
-    auto_insert = true,
-    env = opencode_env,
-    win = {
-      position = 'right',
-      width = width_opt,
-      relative = 'editor',
-      enter = false,
-      wo = { winbar = '', winfixwidth = true, winfixbuf = true },
-      on_buf = function(t)
-        vim.b[t.buf].panel_zone = 'right'
-        vim.b[t.buf].panel_type = 'opencode'
-      end,
-    },
-  })
-  if term then
-    term:show()
-    if term.buf and vim.api.nvim_buf_is_valid(term.buf) then
-      vim.b[term.buf].panel_zone = 'right'
-      vim.b[term.buf].panel_type = 'opencode'
-    end
-    if focus and term.win and vim.api.nvim_win_is_valid(term.win) then
-      vim.api.nvim_set_current_win(term.win)
-      vim.cmd 'startinsert'
-    elseif ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
-  end
-  vim.schedule(function()
-    ensure_right_sidebar_precedence()
-    local cur_win = vim.api.nvim_get_current_win()
-    local cur_cfg = vim.api.nvim_win_is_valid(cur_win) and vim.api.nvim_win_get_config(cur_win) or {}
-    local in_float = cur_cfg.relative and cur_cfg.relative ~= ''
-    if not focus and not in_float and ed and vim.api.nvim_win_is_valid(ed) and cur_win ~= ed then
-      pcall(vim.api.nvim_set_current_win, ed)
-    end
-    pcall(function()
-      require('lualine').refresh()
-    end)
-  end)
 end
 
-function RightPanel.open_neogit(no_toggle, on_ready)
-  local info = get_win_info()
-  if info.is_neogit then
-    if no_toggle then
+local RIGHT_PANEL_OPENERS = {
+  explorer = function()
+    focus_editor()
+    ensure_explorer_git_ready()
+    local width_opt = (RightPanel.custom_widths and RightPanel.custom_widths['explorer']) or 35
+    if Snacks and Snacks.explorer then
+      Snacks.explorer {
+        hidden = true,
+        ignored = true,
+        layout = { layout = { position = 'right', width = width_opt } },
+        jump = { close = false },
+      }
+    end
+    schedule_precedence_and_lualine()
+  end,
+
+  dbui = function()
+    if _G.DatabaseUtils and _G.DatabaseUtils.open_drawer then
+      _G.DatabaseUtils.open_drawer()
+    elseif vim.fn.exists ':Sqmeow' == 2 then
+      vim.cmd 'Sqmeow drawer'
+    end
+    schedule_precedence_and_lualine()
+  end,
+
+  opencode = function(opts)
+    local focus = not (opts and opts.focus == false)
+    local ed = focus_editor()
+    local width_opt = (RightPanel.custom_widths and RightPanel.custom_widths['opencode']) or 0.38
+    local term = nil
+    if Snacks and Snacks.terminal and Snacks.terminal.get then
+      term = Snacks.terminal.get(get_opencode_cmd(), {
+        create = true,
+        start_insert = false,
+        auto_insert = true,
+        env = get_opencode_env(),
+        win = {
+          position = 'right',
+          width = width_opt,
+          relative = 'editor',
+          enter = false,
+          wo = { winbar = '', winfixwidth = true, winfixbuf = true },
+          on_buf = function(t)
+            vim.b[t.buf].panel_zone = 'right'
+            vim.b[t.buf].panel_type = 'opencode'
+          end,
+        },
+      })
+    end
+    if term then
+      term:show()
+      if term.buf and vim.api.nvim_buf_is_valid(term.buf) then
+        vim.b[term.buf].panel_zone = 'right'
+        vim.b[term.buf].panel_type = 'opencode'
+      end
+      if focus and term.win and vim.api.nvim_win_is_valid(term.win) then
+        vim.api.nvim_set_current_win(term.win)
+        vim.cmd 'startinsert'
+      elseif ed and vim.api.nvim_win_is_valid(ed) then
+        vim.api.nvim_set_current_win(ed)
+      end
+    end
+    vim.schedule(function()
+      ensure_right_sidebar_precedence()
+      local cur_win = vim.api.nvim_get_current_win()
+      local cur_cfg = vim.api.nvim_win_is_valid(cur_win) and vim.api.nvim_win_get_config(cur_win) or {}
+      local in_float = cur_cfg.relative and cur_cfg.relative ~= ''
+      if not focus and not in_float and ed and vim.api.nvim_win_is_valid(ed) and cur_win ~= ed then
+        pcall(vim.api.nvim_set_current_win, ed)
+      end
+      refresh_lualine()
+    end)
+  end,
+
+  neogit = function(on_ready)
+    focus_editor()
+    local ok, neogit = pcall(require, 'neogit')
+    if ok and neogit and neogit.open then
+      neogit.open { kind = 'vsplit' }
+    else
+      vim.cmd 'Neogit kind=vsplit'
+    end
+
+    style_deferred_right_win('is_neogit', 'neogit', function(ng_win)
+      local cur_buf = vim.api.nvim_get_current_buf()
+      local cur_ft = vim.api.nvim_buf_is_valid(cur_buf) and vim.bo[cur_buf].filetype or ''
+      if cur_ft ~= 'NeogitPopup' and cur_ft ~= 'gitcommit' and cur_ft ~= 'NeogitRebaseTodo' then
+        vim.api.nvim_set_current_win(ng_win)
+      end
       if on_ready then
+        local cb = on_ready
+        on_ready = nil
+        vim.schedule(cb)
+      end
+    end)
+  end,
+
+  dockyard = function()
+    focus_editor()
+    pcall(function()
+      require('lazy').load { plugins = { 'dockyard.nvim' } }
+    end)
+    local ok_dy, dy_ui = pcall(require, 'dockyard.ui')
+    if ok_dy and dy_ui and dy_ui.open then
+      dy_ui.open()
+    else
+      vim.cmd 'Dockyard'
+    end
+    schedule_precedence_and_lualine()
+  end,
+
+  grugfar = function(opts)
+    opts = opts or {}
+    local has_prefills = opts.prefills ~= nil and next(opts.prefills) ~= nil
+    focus_editor()
+    pcall(function()
+      require('lazy').load { plugins = { 'grug-far.nvim' } }
+    end)
+
+    local ok_gf, grug = pcall(require, 'grug-far')
+    if ok_gf and grug then
+      local reused = false
+      if grug.has_instance and grug.has_instance 'right_panel' then
+        local ok_inst, inst = pcall(grug.get_instance, 'right_panel')
+        local buf = ok_inst and inst and inst.get_buf and inst:get_buf() or nil
+        local is_valid_buf = buf and vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_line_count(buf) > 2 and inst._is_ready == true
+        if is_valid_buf and inst.open then
+          if inst._context and inst._context.options then
+            inst._context.options.windowCreationCommand = 'botright vsplit | setlocal nowinfixbuf'
+          end
+          inst:open()
+          pcall(function()
+            require 'grug-far.render'(buf, inst._context)
+          end)
+          if has_prefills and inst.update_input_values then
+            inst:update_input_values(opts.prefills, false)
+            inst:search()
+          end
+          reused = true
+        else
+          if ok_inst and inst and inst.close then
+            pcall(function()
+              inst:close()
+            end)
+          end
+          if buf and vim.api.nvim_buf_is_valid(buf) then
+            pcall(vim.api.nvim_buf_delete, buf, { force = true })
+          end
+          pcall(function()
+            require('grug-far.instances').remove_instance 'right_panel'
+          end)
+        end
+      end
+      if not reused then
+        grug.open(vim.tbl_deep_extend('force', { instanceName = 'right_panel', windowCreationCommand = 'botright vsplit | setlocal nowinfixbuf' }, opts))
+      end
+    else
+      vim.cmd 'GrugFar'
+    end
+
+    style_deferred_right_win('is_grugfar', 'grugfar', function(gf_win)
+      vim.api.nvim_set_current_win(gf_win)
+    end)
+  end,
+
+  jira = function()
+    local ok_lazy, lazy = pcall(require, 'lazy')
+    if ok_lazy and lazy.load then
+      pcall(lazy.load, { plugins = { 'jira.nvim' } })
+    end
+    local ok_picker, jpicker = pcall(require, 'utils.jira-picker')
+    if not ok_picker then
+      vim.notify('jira.nvim picker utils not available', vim.log.levels.WARN, { title = 'Jira' })
+      return
+    end
+    jpicker.with_target_project(function(p)
+      local board = require 'jira.board'
+      if board.open_default_tab then
+        board.open_default_tab(p)
+      else
+        board.open(p)
+      end
+    end)
+  end,
+}
+
+local function open_right_panel(mode, no_toggle, extra)
+  local spec = RIGHT_PANELS[mode]
+  if not spec then
+    return
+  end
+
+  local focus = not (mode == 'opencode' and type(extra) == 'table' and extra.focus == false)
+  local has_prefills = mode == 'grugfar' and type(extra) == 'table' and extra.prefills ~= nil and next(extra.prefills) ~= nil
+  local on_ready = mode == 'neogit' and type(extra) == 'function' and extra or nil
+
+  local info = get_win_info()
+  if info[spec.info_key] then
+    if no_toggle or has_prefills then
+      if mode == 'opencode' and focus then
+        vim.cmd 'startinsert'
+      elseif has_prefills then
+        apply_grugfar_prefills(extra.prefills)
+      elseif on_ready then
         vim.schedule(on_ready)
       end
       return
     end
     RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
-  local existing_ng = find_win_type 'is_neogit'
-  if existing_ng and vim.api.nvim_win_is_valid(existing_ng) then
-    RightPanel.active_mode = 'neogit'
-    vim.api.nvim_set_current_win(existing_ng)
-    ensure_right_sidebar_precedence()
-    pcall(function()
-      require('lualine').refresh()
-    end)
+  local existing = find_win_type(spec.info_key)
+  if existing and vim.api.nvim_win_is_valid(existing) then
+    RightPanel.active_mode = mode
+    if mode == 'opencode' then
+      if focus then
+        focus_panel_win(existing)
+      end
+    else
+      vim.api.nvim_set_current_win(existing)
+    end
+    if has_prefills then
+      apply_grugfar_prefills(extra.prefills)
+    end
+    if spec.ensure_on_focus then
+      ensure_right_sidebar_precedence()
+    end
+    refresh_lualine()
     if on_ready then
       vim.schedule(on_ready)
     end
@@ -956,405 +1189,66 @@ function RightPanel.open_neogit(no_toggle, on_ready)
   end
 
   RightPanel.close_all()
-  RightPanel.active_mode = 'neogit'
-
-  local ed = get_editor_win()
-  if ed and vim.api.nvim_win_is_valid(ed) then
-    vim.api.nvim_set_current_win(ed)
-  end
-
-  local ok, neogit = pcall(require, 'neogit')
-  if ok and neogit and neogit.open then
-    neogit.open { kind = 'vsplit' }
-  else
-    vim.cmd 'Neogit kind=vsplit'
-  end
-
-  local function style_neogit_win()
-    local ng_win = find_win_type 'is_neogit'
-    if ng_win and vim.api.nvim_win_is_valid(ng_win) then
-      local ng_buf = vim.api.nvim_win_get_buf(ng_win)
-      vim.b[ng_buf].panel_zone = 'right'
-      vim.b[ng_buf].panel_type = 'neogit'
-      vim.bo[ng_buf].buflisted = false
-      vim.wo[ng_win].spell = false
-      vim.wo[ng_win].wrap = true
-      vim.wo[ng_win].linebreak = true
-      vim.wo[ng_win].breakindent = true
-      vim.wo[ng_win].winfixbuf = false
-      vim.wo[ng_win].winfixwidth = true
-      ensure_right_sidebar_precedence()
-      local cur_buf = vim.api.nvim_get_current_buf()
-      local cur_ft = vim.api.nvim_buf_is_valid(cur_buf) and vim.bo[cur_buf].filetype or ''
-      if cur_ft ~= 'NeogitPopup' and cur_ft ~= 'gitcommit' and cur_ft ~= 'NeogitRebaseTodo' then
-        vim.api.nvim_set_current_win(ng_win)
-      end
-      pcall(function()
-        require('lualine').refresh()
-      end)
-      if on_ready then
-        local cb = on_ready
-        on_ready = nil
-        vim.schedule(cb)
-      end
-      return true
-    end
-    return false
-  end
-
-  if not style_neogit_win() then
-    vim.schedule(function()
-      if not style_neogit_win() then
-        vim.defer_fn(style_neogit_win, 60)
-      end
-    end)
-  end
+  RightPanel.active_mode = mode
+  RIGHT_PANEL_OPENERS[mode](extra)
 end
 
+function RightPanel.open_explorer(no_toggle)
+  open_right_panel('explorer', no_toggle)
+end
+function RightPanel.open_dbui(no_toggle)
+  open_right_panel('dbui', no_toggle)
+end
+function RightPanel.open_opencode(no_toggle, opts)
+  open_right_panel('opencode', no_toggle, opts)
+end
+function RightPanel.open_neogit(no_toggle, on_ready)
+  open_right_panel('neogit', no_toggle, on_ready)
+end
 function RightPanel.open_dockyard(no_toggle)
-  local info = get_win_info()
-  if info.is_dockyard then
-    if no_toggle then
-      return
-    end
-    RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
-    return
-  end
-
-  local existing_dy = find_win_type 'is_dockyard'
-  if existing_dy and vim.api.nvim_win_is_valid(existing_dy) then
-    RightPanel.active_mode = 'dockyard'
-    vim.api.nvim_set_current_win(existing_dy)
-    ensure_right_sidebar_precedence()
-    pcall(function()
-      require('lualine').refresh()
-    end)
-    return
-  end
-
-  RightPanel.close_all()
-  RightPanel.active_mode = 'dockyard'
-
-  local ed = get_editor_win()
-  if ed and vim.api.nvim_win_is_valid(ed) then
-    vim.api.nvim_set_current_win(ed)
-  end
-
-  pcall(function()
-    require('lazy').load { plugins = { 'dockyard.nvim' } }
-  end)
-
-  local ok_dy, dy_ui = pcall(require, 'dockyard.ui')
-  if ok_dy and dy_ui and dy_ui.open then
-    dy_ui.open()
-  else
-    vim.cmd 'Dockyard'
-  end
-
-  vim.schedule(function()
-    ensure_right_sidebar_precedence()
-    pcall(function()
-      require('lualine').refresh()
-    end)
-  end)
+  open_right_panel('dockyard', no_toggle)
 end
-
 function RightPanel.open_grugfar(no_toggle, opts)
-  opts = opts or {}
-  local has_prefills = opts.prefills ~= nil and next(opts.prefills) ~= nil
-  local info = get_win_info()
-  if info.is_grugfar then
-    if no_toggle or has_prefills then
-      if has_prefills then
-        pcall(function()
-          local gf = require 'grug-far'
-          local inst = gf.get_instance 'right_panel'
-          if inst then
-            inst:update_input_values(opts.prefills, false)
-            inst:search()
-          end
-        end)
-      end
-      return
-    end
-    RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
-    return
-  end
-
-  local existing_gf = find_win_type 'is_grugfar'
-  if existing_gf and vim.api.nvim_win_is_valid(existing_gf) then
-    RightPanel.active_mode = 'grugfar'
-    vim.api.nvim_set_current_win(existing_gf)
-    if has_prefills then
-      pcall(function()
-        local gf = require 'grug-far'
-        local inst = gf.get_instance 'right_panel'
-        if inst then
-          inst:update_input_values(opts.prefills, false)
-          inst:search()
-        end
-      end)
-    end
-    ensure_right_sidebar_precedence()
-    pcall(function()
-      require('lualine').refresh()
-    end)
-    return
-  end
-
-  RightPanel.close_all()
-  RightPanel.active_mode = 'grugfar'
-
-  local ed = get_editor_win()
-  if ed and vim.api.nvim_win_is_valid(ed) then
-    vim.api.nvim_set_current_win(ed)
-  end
-
-  pcall(function()
-    require('lazy').load { plugins = { 'grug-far.nvim' } }
-  end)
-
-  local ok_gf, grug = pcall(require, 'grug-far')
-  if ok_gf and grug then
-    local reused = false
-    if grug.has_instance and grug.has_instance 'right_panel' then
-      local ok_inst, inst = pcall(grug.get_instance, 'right_panel')
-      local buf = ok_inst and inst and inst.get_buf and inst:get_buf() or nil
-      local is_valid_buf = buf and vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_line_count(buf) > 2 and inst._is_ready == true
-      if is_valid_buf and inst.open then
-        if inst._context and inst._context.options then
-          inst._context.options.windowCreationCommand = 'botright vsplit | setlocal nowinfixbuf'
-        end
-        inst:open()
-        pcall(function()
-          require 'grug-far.render'(buf, inst._context)
-        end)
-        if has_prefills and inst.update_input_values then
-          inst:update_input_values(opts.prefills, false)
-          inst:search()
-        end
-        reused = true
-      else
-        if ok_inst and inst and inst.close then
-          pcall(function()
-            inst:close()
-          end)
-        end
-        if buf and vim.api.nvim_buf_is_valid(buf) then
-          pcall(vim.api.nvim_buf_delete, buf, { force = true })
-        end
-        pcall(function()
-          require('grug-far.instances').remove_instance 'right_panel'
-        end)
-      end
-    end
-    if not reused then
-      grug.open(vim.tbl_deep_extend('force', { instanceName = 'right_panel', windowCreationCommand = 'botright vsplit | setlocal nowinfixbuf' }, opts))
-    end
-  else
-    vim.cmd 'GrugFar'
-  end
-
-  local function style_grugfar_win()
-    local gf_win = find_win_type 'is_grugfar'
-    if gf_win and vim.api.nvim_win_is_valid(gf_win) then
-      local gf_buf = vim.api.nvim_win_get_buf(gf_win)
-      vim.b[gf_buf].panel_zone = 'right'
-      vim.b[gf_buf].panel_type = 'grugfar'
-      vim.bo[gf_buf].buflisted = false
-      vim.wo[gf_win].spell = false
-      vim.wo[gf_win].wrap = true
-      vim.wo[gf_win].linebreak = true
-      vim.wo[gf_win].breakindent = true
-      vim.wo[gf_win].winfixbuf = false
-      vim.wo[gf_win].winfixwidth = true
-      ensure_right_sidebar_precedence()
-      vim.api.nvim_set_current_win(gf_win)
-      pcall(function()
-        require('lualine').refresh()
-      end)
-      return true
-    end
-    return false
-  end
-
-  if not style_grugfar_win() then
-    vim.schedule(function()
-      if not style_grugfar_win() then
-        vim.defer_fn(style_grugfar_win, 60)
-      end
-    end)
-  end
+  open_right_panel('grugfar', no_toggle, opts)
 end
-
 function RightPanel.open_jira(no_toggle)
-  local info = get_win_info()
-  if info.is_jira then
-    if no_toggle then
-      return
-    end
-    RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed then
-      vim.api.nvim_set_current_win(ed)
-    end
-    return
-  end
-
-  local existing_jira = find_win_type 'is_jira'
-  if existing_jira and vim.api.nvim_win_is_valid(existing_jira) then
-    RightPanel.active_mode = 'jira'
-    vim.api.nvim_set_current_win(existing_jira)
-    pcall(function()
-      require('lualine').refresh()
-    end)
-    return
-  end
-
-  RightPanel.close_all()
-  RightPanel.active_mode = 'jira'
-
-  local ok_lazy, lazy = pcall(require, 'lazy')
-  if ok_lazy and lazy.load then
-    pcall(lazy.load, { plugins = { 'jira.nvim' } })
-  end
-
-  local ok_picker, jpicker = pcall(require, 'utils.jira-picker')
-  if not ok_picker then
-    vim.notify('jira.nvim picker utils not available', vim.log.levels.WARN, { title = 'Jira' })
-    return
-  end
-
-  jpicker.with_target_project(function(p)
-    local board = require('jira.board')
-    if board.open_default_tab then
-      board.open_default_tab(p)
-    else
-      board.open(p)
-    end
-  end)
+  open_right_panel('jira', no_toggle)
 end
 
 function RightPanel.open_slot(slot_idx)
-  local m = vim.api.nvim_get_mode().mode
-  if m:match '^[it]' then
-    vim.cmd 'stopinsert'
-  end
-  if slot_idx == 1 then
-    RightPanel.open_explorer(true)
-  elseif slot_idx == 2 then
-    RightPanel.open_dbui(true)
-  elseif slot_idx == 3 then
-    RightPanel.open_opencode(true)
-  elseif slot_idx == 4 then
-    RightPanel.open_neogit(true)
-  elseif slot_idx == 5 then
-    RightPanel.open_dockyard(true)
-  elseif slot_idx == 6 then
-    RightPanel.open_grugfar(true)
-  elseif slot_idx == 7 then
-    RightPanel.open_jira(true)
+  prepare_nav()
+  local mode = RIGHT_PANEL_ORDER[slot_idx]
+  if mode then
+    open_right_panel(mode, true)
   end
 end
 
 function RightPanel.lualine_component()
-  local ok_hl, hl = pcall(require, 'lualine.highlight')
-  local active_hl = 'BufferRingActive'
-  local inactive_hl = 'BufferRingInactive'
-  local active_cap = 'LualinePillCapActive_normal'
-  local active_num_hl = 'LualinePillNumActive_normal'
-  if ok_hl and hl.get_mode_suffix then
-    local suffix = hl.get_mode_suffix()
-    local a_name = 'lualine_a' .. suffix
-    if vim.fn.hlexists(a_name) == 1 then
-      active_hl = a_name
-    end
-    local b_name = 'lualine_b' .. suffix
-    if vim.fn.hlexists(b_name) == 1 then
-      inactive_hl = b_name
-    end
-    local cap_name = 'LualinePillCapActive' .. suffix
-    if vim.fn.hlexists(cap_name) == 1 then
-      active_cap = cap_name
-    end
-    local num_name = 'LualinePillNumActive' .. suffix
-    if vim.fn.hlexists(num_name) == 1 then
-      active_num_hl = num_name
-    end
-  end
+  local hls = Layout.get_pill_highlights('BufferRingActive', 'BufferRingInactive')
 
-  local info = get_win_info(vim.api.nvim_get_current_win())
+  local detected = get_right_panel_mode(get_win_info(vim.api.nvim_get_current_win()))
+  if detected then
+    RightPanel.active_mode = detected
+  end
   local cur_mode = RightPanel.active_mode or 'explorer'
-  if info.is_explorer then
-    cur_mode = 'explorer'
-    RightPanel.active_mode = 'explorer'
-  elseif info.is_dbui then
-    cur_mode = 'dbui'
-    RightPanel.active_mode = 'dbui'
-  elseif info.is_opencode then
-    cur_mode = 'opencode'
-    RightPanel.active_mode = 'opencode'
-  elseif info.is_neogit then
-    cur_mode = 'neogit'
-    RightPanel.active_mode = 'neogit'
-  elseif info.is_dockyard then
-    cur_mode = 'dockyard'
-    RightPanel.active_mode = 'dockyard'
-  elseif info.is_grugfar then
-    cur_mode = 'grugfar'
-    RightPanel.active_mode = 'grugfar'
-  elseif info.is_jira then
-    cur_mode = 'jira'
-    RightPanel.active_mode = 'jira'
-  end
-
-  local slots = {
-    { mode = 'explorer', label = '󰙅' },
-    { mode = 'dbui', label = '󰆼' },
-    { mode = 'opencode', label = '󰚩', is_running = _G.OpencodePromptRunning == true },
-    { mode = 'neogit', label = '󰊢' },
-    { mode = 'dockyard', label = '󰡨' },
-    { mode = 'grugfar', label = '󰛔' },
-    { mode = 'jira', label = '' },
-  }
 
   local entries = {}
-  local num_slots = #slots
-  for idx, s in ipairs(slots) do
-    local is_active = (s.mode == cur_mode)
-    local group = is_active and active_hl or (s.is_running and 'TerminalTrackerRunning' or inactive_hl)
-    local num_group = is_active and active_num_hl or 'LualinePillSep'
+  local num_slots = #RIGHT_PANEL_ORDER
+  for idx, mode in ipairs(RIGHT_PANEL_ORDER) do
+    local spec = RIGHT_PANELS[mode]
+    local is_active = (mode == cur_mode)
+    local running = spec.is_running and spec.is_running() or false
+    local group = is_active and hls.active or (running and 'TerminalTrackerRunning' or hls.inactive)
+    local num_group = is_active and hls.active_num or 'LualinePillSep'
     local left_pad = (idx == 1) and '' or ' '
     local right_pad = (idx == num_slots) and '' or ' '
     table.insert(entries, {
       is_active = is_active,
-      text = string.format('%%#%s#%s%d %%*%%#%s#%s%s%%*', num_group, left_pad, idx, group, s.label, right_pad),
+      text = string.format('%%#%s#%s%d %%*%%#%s#%s%s%%*', num_group, left_pad, idx, group, spec.label, right_pad),
     })
   end
 
-  local left_cap_hl = entries[1].is_active and active_cap or 'LualinePillCap'
-  local right_cap_hl = entries[#entries].is_active and active_cap or 'LualinePillCap'
-
-  local parts = {}
-  for idx, entry in ipairs(entries) do
-    table.insert(parts, entry.text)
-    if idx < #entries then
-      local next_entry = entries[idx + 1]
-      if not entry.is_active and not next_entry.is_active then
-        table.insert(parts, '%#LualinePillSep#|%*')
-      end
-    end
-  end
-
-  return string.format('%%#%s#%%*%s%%#%s#%%*', left_cap_hl, table.concat(parts, ''), right_cap_hl)
+  return Layout.render_pill(entries, hls.active_cap)
 end
 
 function RightPanel.toggle_active()
@@ -1363,47 +1257,30 @@ function RightPanel.toggle_active()
   -- 1. If currently inside any right panel: close it!
   if is_right_panel(info) then
     RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
   -- 2. If a right panel is already visible on screen: focus into it!
   local visible_right = get_right_sidebar_win()
-
   if visible_right and vim.api.nvim_win_is_valid(visible_right) then
     focus_panel_win(visible_right)
     return
   end
 
   -- 3. Otherwise: open the currently active right-side tool
-  local mode = RightPanel.active_mode or 'explorer'
-  if mode == 'jira' then
-    RightPanel.open_jira()
-  elseif mode == 'grugfar' then
-    RightPanel.open_grugfar()
-  elseif mode == 'dockyard' then
-    RightPanel.open_dockyard()
-  elseif mode == 'neogit' then
-    RightPanel.open_neogit()
-  elseif mode == 'opencode' then
-    RightPanel.open_opencode()
-  elseif mode == 'dbui' then
-    RightPanel.open_dbui()
-  else
-    RightPanel.open_explorer()
-  end
+  local mode = RightPanel.active_mode
+  open_right_panel(RIGHT_PANELS[mode] and mode or 'explorer')
 end
 
 RightPanel.get_editor_win = get_editor_win
 RightPanel.get_opencode_cmd = get_opencode_cmd
+RightPanel.get_opencode_env = get_opencode_env
 RightPanel.ensure_precedence = ensure_right_sidebar_precedence
 RightPanel.equalize_splits = equalize_splits
 
 -------------------------------------------------------------------------------
--- Unified Bottom-Panel Manager (Persistent Terminals | SQL Results)
+-- Unified Bottom-Panel Manager (Persistent Terminals | SQL Results | Quickfix)
 -------------------------------------------------------------------------------
 
 local function close_dbout_win(explicit)
@@ -1419,14 +1296,12 @@ local function close_dbout_win(explicit)
     pcall(view_api.close)
   end
 
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(win) then
-      local buf = vim.api.nvim_win_get_buf(win)
-      local ft = vim.bo[buf].filetype
-      local name = vim.api.nvim_buf_get_name(buf)
-      if (ft == 'dbout' or ft == 'sqmeow-result' or name:find 'sqmeow://result') and not name:find 'drawer' then
+      local info = get_win_info(win)
+      if info.is_dbout then
         if explicit then
-          vim.b[buf].bottom_order_seq = nil
+          vim.b[info.buf].bottom_order_seq = nil
         end
         pcall(vim.api.nvim_win_close, win, true)
       end
@@ -1442,12 +1317,12 @@ local function close_qf_win(explicit)
     end
   end
 
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(win) then
-      local buf = vim.api.nvim_win_get_buf(win)
-      if vim.bo[buf].filetype == 'qf' or vim.bo[buf].buftype == 'quickfix' then
+      local info = get_win_info(win)
+      if info.is_qf then
         if explicit then
-          vim.b[buf].bottom_order_seq = nil
+          vim.b[info.buf].bottom_order_seq = nil
         end
         pcall(vim.api.nvim_win_close, win, true)
       end
@@ -1456,24 +1331,24 @@ local function close_qf_win(explicit)
 end
 
 local function hide_terminal_if_visible()
-  local ok, list = pcall(function()
-    return Snacks.terminal.list()
-  end)
-  if ok and type(list) == 'table' then
-    for _, t in ipairs(list) do
-      if t and t.win and vim.api.nvim_win_is_valid(t.win) and vim.b[t.buf].panel_zone == 'bottom' then
-        pcall(function()
-          t:hide()
-        end)
+  if Snacks and Snacks.terminal and Snacks.terminal.list then
+    local ok, list = pcall(Snacks.terminal.list)
+    if ok and type(list) == 'table' then
+      local cur_tab = vim.api.nvim_get_current_tabpage()
+      for _, t in ipairs(list) do
+        if t and t.win and vim.api.nvim_win_is_valid(t.win) and vim.api.nvim_win_get_tabpage(t.win) == cur_tab and vim.b[t.buf].panel_zone == 'bottom' then
+          pcall(function()
+            t:hide()
+          end)
+        end
       end
     end
   end
 
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(win) then
       local info = get_win_info(win)
-      local ft = vim.bo[info.buf].filetype
-      if info.is_terminal and ft ~= 'dbout' and ft ~= 'sqmeow-result' and ft ~= 'qf' and vim.bo[info.buf].buftype ~= 'quickfix' then
+      if info.is_terminal and not info.is_dbout and not info.is_qf then
         pcall(vim.api.nvim_win_close, win, true)
       end
     end
@@ -1481,14 +1356,12 @@ local function hide_terminal_if_visible()
 end
 
 local function get_visible_terminal_info()
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(win) then
       local info = get_win_info(win)
-      local ft = vim.bo[info.buf].filetype
-      if info.is_terminal and ft ~= 'dbout' and ft ~= 'sqmeow-result' and ft ~= 'qf' and vim.bo[info.buf].buftype ~= 'quickfix' then
+      if info.is_terminal and not info.is_dbout and not info.is_qf then
         local st = vim.b[info.buf].snacks_terminal
-        local term_id = st and st.id or 1
-        return win, info.buf, term_id
+        return win, info.buf, (st and st.id) or 1
       end
     end
   end
@@ -1500,10 +1373,7 @@ function BottomPanel.close_all(explicit)
   close_dbout_win(explicit)
   close_qf_win(explicit)
   equalize_splits()
-  pcall(function()
-    require('utils.terminal-tracker').invalidate()
-    require('lualine').refresh()
-  end)
+  refresh_lualine(true)
 end
 
 function BottomPanel.open_terminal(count, no_toggle)
@@ -1517,19 +1387,13 @@ function BottomPanel.open_terminal(count, no_toggle)
   close_qf_win(false)
   BottomPanel.active_mode = 'terminal'
 
-  local vis_win, vis_buf, vis_id = get_visible_terminal_info()
+  local vis_win, _, vis_id = get_visible_terminal_info()
 
   -- If the requested terminal is already visible and no explicit count was given: toggle/hide it
   if vis_win and vis_id == target_count and not explicit and not no_toggle then
     hide_terminal_if_visible()
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
-    pcall(function()
-      require('utils.terminal-tracker').invalidate()
-      require('lualine').refresh()
-    end)
+    focus_editor()
+    refresh_lualine(true)
     return
   end
 
@@ -1558,6 +1422,9 @@ function BottomPanel.open_terminal(count, no_toggle)
 
   local target_term
   local function show_terminal()
+    if not (Snacks and Snacks.terminal and Snacks.terminal.get) then
+      return
+    end
     target_term = Snacks.terminal.get(nil, {
       count = target_count,
       create = true,
@@ -1582,7 +1449,6 @@ function BottomPanel.open_terminal(count, no_toggle)
   end
 
   ensure_right_sidebar_precedence()
-  equalize_splits()
 
   if target_term and target_term.win and vim.api.nvim_win_is_valid(target_term.win) then
     vim.api.nvim_set_current_win(target_term.win)
@@ -1595,10 +1461,7 @@ function BottomPanel.open_terminal(count, no_toggle)
     end
   end)
 
-  pcall(function()
-    require('utils.terminal-tracker').invalidate()
-    require('lualine').refresh()
-  end)
+  refresh_lualine(true)
 end
 
 function BottomPanel.split_terminal(count)
@@ -1616,10 +1479,9 @@ function BottomPanel.split_terminal(count)
   end
 
   local max_id = 1
-  for _, w in ipairs(vim.api.nvim_list_wins()) do
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(w) then
-      local b = vim.api.nvim_win_get_buf(w)
-      local st = vim.b[b].snacks_terminal
+      local st = vim.b[vim.api.nvim_win_get_buf(w)].snacks_terminal
       if st and st.id then
         max_id = math.max(max_id, st.id)
       end
@@ -1627,26 +1489,28 @@ function BottomPanel.split_terminal(count)
   end
   local target_count = (count and count > 0 and count) or (max_id + 1)
 
-  Snacks.terminal.open(nil, {
-    count = target_count,
-    win = {
-      position = 'bottom',
-      relative = 'editor',
-      height = BottomPanel.custom_height or 0.38,
-      wo = {
-        winbar = '',
-        winfixheight = true,
-        winfixbuf = true,
+  if Snacks and Snacks.terminal and Snacks.terminal.open then
+    Snacks.terminal.open(nil, {
+      count = target_count,
+      win = {
+        position = 'bottom',
+        relative = 'editor',
+        height = BottomPanel.custom_height or 0.38,
+        wo = {
+          winbar = '',
+          winfixheight = true,
+          winfixbuf = true,
+        },
+        on_buf = function(term)
+          vim.b[term.buf].panel_zone = 'bottom'
+          vim.b[term.buf].panel_type = 'terminal'
+        end,
       },
-      on_buf = function(term)
-        vim.b[term.buf].panel_zone = 'bottom'
-        vim.b[term.buf].panel_type = 'terminal'
-      end,
-    },
-  })
+    })
+  end
 
   RightPanel.has_custom_bottom_widths = false
-  for _, w in ipairs(vim.api.nvim_list_wins()) do
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(w) and get_win_info(w).is_terminal then
       vim.w[w].custom_split_ratio = nil
     end
@@ -1658,22 +1522,15 @@ function BottomPanel.split_terminal(count)
   vim.cmd 'startinsert'
   vim.schedule(function()
     ensure_right_sidebar_precedence()
-    equalize_splits()
-    pcall(function()
-      require('utils.terminal-tracker').invalidate()
-      require('lualine').refresh()
-    end)
+    refresh_lualine(true)
   end)
 end
 
 function BottomPanel.open_dbout(no_toggle)
   local info = get_win_info()
-  if not no_toggle and info.is_terminal and (vim.bo[info.buf].filetype == 'dbout' or vim.bo[info.buf].filetype == 'sqmeow-result') then
+  if not no_toggle and info.is_dbout then
     close_dbout_win(false)
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
@@ -1702,12 +1559,7 @@ function BottomPanel.open_dbout(no_toggle)
       res_win = res_mod.window()
     end
     if not (res_win and vim.api.nvim_win_is_valid(res_win)) then
-      for _, w in ipairs(vim.api.nvim_list_wins()) do
-        if vim.api.nvim_win_is_valid(w) and vim.bo[vim.api.nvim_win_get_buf(w)].filetype == 'sqmeow-result' then
-          res_win = w
-          break
-        end
-      end
+      res_win = find_win_type 'is_dbout'
     end
     if res_win and vim.api.nvim_win_is_valid(res_win) then
       vim.api.nvim_set_current_win(res_win)
@@ -1719,14 +1571,9 @@ function BottomPanel.open_dbout(no_toggle)
       end
     end
 
-    ensure_right_sidebar_precedence()
-    equalize_splits()
     vim.schedule(function()
       ensure_right_sidebar_precedence()
-      pcall(function()
-        require('utils.terminal-tracker').invalidate()
-        require('lualine').refresh()
-      end)
+      refresh_lualine(true)
     end)
     return
   end
@@ -1770,21 +1617,14 @@ function BottomPanel.open_dbout(no_toggle)
   vim.wo[win].winfixheight = true
   vim.wo[win].winfixbuf = true
   ensure_right_sidebar_precedence()
-  equalize_splits()
-  pcall(function()
-    require('utils.terminal-tracker').invalidate()
-    require('lualine').refresh()
-  end)
+  refresh_lualine(true)
 end
 
 function BottomPanel.open_qf(no_toggle)
   local info = get_win_info()
-  if not no_toggle and info.is_terminal and (vim.bo[info.buf].filetype == 'qf' or vim.bo[info.buf].buftype == 'quickfix') then
+  if not no_toggle and info.is_qf then
     close_qf_win(false)
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
@@ -1815,11 +1655,7 @@ function BottomPanel.open_qf(no_toggle)
   vim.wo[win].winfixheight = true
   vim.wo[win].winfixbuf = true
   ensure_right_sidebar_precedence()
-  equalize_splits()
-  pcall(function()
-    require('utils.terminal-tracker').invalidate()
-    require('lualine').refresh()
-  end)
+  refresh_lualine(true)
 end
 
 function BottomPanel.open_slot(slot_idx)
@@ -1875,32 +1711,23 @@ function BottomPanel.toggle_active(count)
   local info = get_win_info()
 
   -- 1. If currently inside dbout / sqmeow-result, hide it
-  if info.is_terminal and (vim.bo[info.buf].filetype == 'dbout' or vim.bo[info.buf].filetype == 'sqmeow-result') then
+  if info.is_dbout then
     close_dbout_win(false)
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
   -- 1b. If currently inside quickfix, hide it
-  if info.is_terminal and (vim.bo[info.buf].filetype == 'qf' or vim.bo[info.buf].buftype == 'quickfix') then
+  if info.is_qf then
     close_qf_win(false)
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
   -- 2. If currently inside a terminal:
-  if info.is_terminal and vim.bo[info.buf].filetype ~= 'dbout' and vim.bo[info.buf].filetype ~= 'sqmeow-result' then
+  if info.is_terminal then
     hide_terminal_if_visible()
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
@@ -1929,8 +1756,6 @@ BottomPanel.hide_terminal = hide_terminal_if_visible
 BottomPanel.close_dbout = close_dbout_win
 BottomPanel.close_qf = close_qf_win
 BottomPanel.ensure_precedence = ensure_right_sidebar_precedence
-BottomPanel.equalize_splits = equalize_splits
-BottomPanel.reset_layout = reset_window_layout
 
 -------------------------------------------------------------------------------
 -- Spatial Navigation Functions
@@ -1944,18 +1769,13 @@ local function smart_navigate_right()
   -- 1. If currently inside any right panel: close it and return to editor
   if is_right_panel(info) then
     RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
   -- 2. Check if there is a window to the right
   local target_winnr = vim.fn.winnr 'l'
-  local cur_winnr = vim.fn.winnr()
-
-  if target_winnr ~= cur_winnr then
+  if target_winnr ~= vim.fn.winnr() then
     local target_win = vim.fn.win_getid(target_winnr)
     local target_info = get_win_info(target_win)
 
@@ -1964,12 +1784,7 @@ local function smart_navigate_right()
       return
     end
 
-    if info.is_terminal and target_info.is_terminal then
-      focus_panel_win(target_win)
-      return
-    end
-
-    if is_right_panel(target_info) then
+    if (info.is_terminal and target_info.is_terminal) or is_right_panel(target_info) then
       focus_panel_win(target_win)
       return
     end
@@ -1986,18 +1801,13 @@ local function smart_navigate_left()
 
   -- 1. If inside any right-side panel, jump directly back into the Code Editor
   if is_right_panel(info) then
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
   -- 2. Check if there is a window to the left
   local target_winnr = vim.fn.winnr 'h'
-  local cur_winnr = vim.fn.winnr()
-
-  if target_winnr ~= cur_winnr then
+  if target_winnr ~= vim.fn.winnr() then
     local target_win = vim.fn.win_getid(target_winnr)
     local target_info = get_win_info(target_win)
 
@@ -2037,14 +1847,10 @@ end
 
 local function smart_navigate_up()
   prepare_nav()
-  local cur_win = vim.api.nvim_get_current_win()
-  local info = get_win_info(cur_win)
+  local info = get_win_info(vim.api.nvim_get_current_win())
 
   if info.is_terminal then
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
@@ -2104,6 +1910,24 @@ end
 -- Window Resizing (<M-h/j/k/l> & <C-w>=)
 -------------------------------------------------------------------------------
 
+local function record_split_ratios(info_key)
+  vim.schedule(function()
+    local wins = {}
+    local total_w = 0
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_is_valid(w) and get_win_info(w)[info_key] then
+        table.insert(wins, w)
+        total_w = total_w + vim.api.nvim_win_get_width(w)
+      end
+    end
+    if total_w > 0 then
+      for _, w in ipairs(wins) do
+        vim.w[w].custom_split_ratio = vim.api.nvim_win_get_width(w) / total_w
+      end
+    end
+  end)
+end
+
 local function smart_resize_width(delta)
   local cur_win = vim.api.nvim_get_current_win()
   if not vim.api.nvim_win_is_valid(cur_win) then
@@ -2111,64 +1935,24 @@ local function smart_resize_width(delta)
   end
 
   local info = get_win_info(cur_win)
-
-  if is_right_panel(info) then
+  local right_mode = get_right_panel_mode(info)
+  if right_mode then
     delta = -delta
   end
 
-  local cur_w = vim.api.nvim_win_get_width(cur_win)
-  local new_w = math.max(12, cur_w + delta)
+  local new_w = math.max(12, vim.api.nvim_win_get_width(cur_win) + delta)
   pcall(vim.api.nvim_win_set_width, cur_win, new_w)
+  local actual_w = vim.api.nvim_win_get_width(cur_win)
 
   RightPanel.custom_widths = RightPanel.custom_widths or {}
-  if info.is_neogit then
-    RightPanel.custom_widths['neogit'] = new_w
-  elseif info.is_dockyard then
-    RightPanel.custom_widths['dockyard'] = new_w
-  elseif info.is_grugfar then
-    RightPanel.custom_widths['grugfar'] = new_w
-  elseif info.is_jira then
-    RightPanel.custom_widths['jira'] = new_w
-  elseif info.is_opencode then
-    RightPanel.custom_widths['opencode'] = new_w
-  elseif info.is_dbui then
-    RightPanel.custom_widths['dbui'] = new_w
-  elseif info.is_explorer then
-    RightPanel.custom_widths['explorer'] = new_w
+  if right_mode then
+    RightPanel.custom_widths[right_mode] = actual_w
   elseif info.is_editor then
     RightPanel.has_custom_editor_widths = true
-    vim.schedule(function()
-      local ed_wins = {}
-      local total_w = 0
-      for _, w in ipairs(vim.api.nvim_list_wins()) do
-        if vim.api.nvim_win_is_valid(w) and get_win_info(w).is_editor then
-          table.insert(ed_wins, w)
-          total_w = total_w + vim.api.nvim_win_get_width(w)
-        end
-      end
-      if total_w > 0 then
-        for _, w in ipairs(ed_wins) do
-          vim.w[w].custom_split_ratio = vim.api.nvim_win_get_width(w) / total_w
-        end
-      end
-    end)
+    record_split_ratios 'is_editor'
   elseif info.is_terminal then
     RightPanel.has_custom_bottom_widths = true
-    vim.schedule(function()
-      local bot_wins = {}
-      local total_w = 0
-      for _, w in ipairs(vim.api.nvim_list_wins()) do
-        if vim.api.nvim_win_is_valid(w) and get_win_info(w).is_terminal then
-          table.insert(bot_wins, w)
-          total_w = total_w + vim.api.nvim_win_get_width(w)
-        end
-      end
-      if total_w > 0 then
-        for _, w in ipairs(bot_wins) do
-          vim.w[w].custom_split_ratio = vim.api.nvim_win_get_width(w) / total_w
-        end
-      end
-    end)
+    record_split_ratios 'is_terminal'
   end
 end
 
@@ -2179,19 +1963,18 @@ local function smart_resize_height(delta)
   end
 
   local info = get_win_info(cur_win)
-  local cur_h = vim.api.nvim_win_get_height(cur_win)
-  local new_h = math.max(4, cur_h + delta)
+  local new_h = math.max(4, vim.api.nvim_win_get_height(cur_win) + delta)
   pcall(vim.api.nvim_win_set_height, cur_win, new_h)
 
   if info.is_terminal then
-    BottomPanel.custom_height = new_h
+    BottomPanel.custom_height = vim.api.nvim_win_get_height(cur_win)
   elseif info.is_editor then
     RightPanel.has_custom_editor_heights = true
     local col = vim.api.nvim_win_get_position(cur_win)[2]
     vim.schedule(function()
       local stack = {}
       local total_h = 0
-      for _, w in ipairs(vim.api.nvim_list_wins()) do
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
         if vim.api.nvim_win_is_valid(w) then
           local cfg = vim.api.nvim_win_get_config(w)
           if (not cfg.relative or cfg.relative == '') and get_win_info(w).is_editor and vim.api.nvim_win_get_position(w)[2] == col then
@@ -2214,20 +1997,16 @@ end
 -------------------------------------------------------------------------------
 
 local function editor_split(direction)
-  local cur_win = vim.api.nvim_get_current_win()
-  local info = get_win_info(cur_win)
+  local info = get_win_info(vim.api.nvim_get_current_win())
   if info.is_terminal and direction == 'vertical' then
     BottomPanel.split_terminal()
     return
   end
 
-  local ed = get_editor_win()
-  if ed and vim.api.nvim_win_is_valid(ed) then
-    vim.api.nvim_set_current_win(ed)
-  end
+  focus_editor()
   if direction == 'horizontal' then
     RightPanel.has_custom_editor_heights = false
-    for _, w in ipairs(vim.api.nvim_list_wins()) do
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       if vim.api.nvim_win_is_valid(w) and get_win_info(w).is_editor then
         vim.w[w].custom_height_ratio = nil
       end
@@ -2235,7 +2014,7 @@ local function editor_split(direction)
     vim.cmd 'split'
   else
     RightPanel.has_custom_editor_widths = false
-    for _, w in ipairs(vim.api.nvim_list_wins()) do
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       if vim.api.nvim_win_is_valid(w) and get_win_info(w).is_editor then
         vim.w[w].custom_split_ratio = nil
       end
@@ -2254,16 +2033,13 @@ local function smart_close_window(fallback_close_fn)
 
   if is_right_panel(info) then
     RightPanel.close_all()
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
   if info.is_terminal then
     local bot_wins = {}
-    for _, w in ipairs(vim.api.nvim_list_wins()) do
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       if vim.api.nvim_win_is_valid(w) and get_win_info(w).is_terminal then
         table.insert(bot_wins, w)
       end
@@ -2273,15 +2049,12 @@ local function smart_close_window(fallback_close_fn)
     else
       BottomPanel.close_all()
     end
-    local ed = get_editor_win()
-    if ed and vim.api.nvim_win_is_valid(ed) then
-      vim.api.nvim_set_current_win(ed)
-    end
+    focus_editor()
     return
   end
 
   local editor_count = 0
-  for _, w in ipairs(vim.api.nvim_list_wins()) do
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(w) and get_win_info(w).is_editor then
       editor_count = editor_count + 1
     end
@@ -2299,32 +2072,32 @@ end
 -- Session Stability Helpers
 -------------------------------------------------------------------------------
 
+local TRANSIENT_FT = {
+  ['sqmeow-drawer'] = true,
+  ['sqmeow-result'] = true,
+  ['sqmeow-erd'] = true,
+  ['sqmeow-explain'] = true,
+  ['sqmeow-output'] = true,
+  dbui = true,
+  dbout = true,
+  snacks_dashboard = true,
+  snacks_terminal = true,
+  dockyard = true,
+  ['dockyard-logs'] = true,
+  ['dockyard-files'] = true,
+  dockyard_popup = true,
+  ['grug-far'] = true,
+  ['grug-far-help'] = true,
+  ['grug-far-history'] = true,
+  ['jira-board'] = true,
+}
+
 local function is_database_or_transient_buf(buf)
   if not vim.api.nvim_buf_is_valid(buf) then
     return false
   end
   local ft = vim.bo[buf].filetype
-  if
-    ft == 'sqmeow-drawer'
-    or ft == 'sqmeow-result'
-    or ft == 'sqmeow-erd'
-    or ft == 'sqmeow-explain'
-    or ft == 'sqmeow-output'
-    or ft == 'dbui'
-    or ft == 'dbout'
-    or ft == 'snacks_dashboard'
-    or ft == 'snacks_terminal'
-    or ft:match '^Neogit' ~= nil
-    or ft:match '^Diffview' ~= nil
-    or ft == 'dockyard'
-    or ft == 'dockyard-logs'
-    or ft == 'dockyard-files'
-    or ft == 'dockyard_popup'
-    or ft == 'grug-far'
-    or ft == 'grug-far-help'
-    or ft == 'grug-far-history'
-    or ft == 'jira-board'
-  then
+  if TRANSIENT_FT[ft] or ft:match '^Neogit' ~= nil or ft:match '^Diffview' ~= nil then
     return true
   end
   local bname = vim.api.nvim_buf_get_name(buf)
@@ -2333,10 +2106,7 @@ local function is_database_or_transient_buf(buf)
   then
     return true
   end
-  if bname:find '/db_ui/' ~= nil then
-    return true
-  end
-  if bname:match '%.sqlite%d?$' or bname:match '%.db$' then
+  if bname:find '/db_ui/' ~= nil or bname:match '%.sqlite%d?$' or bname:match '%.db$' then
     return true
   end
   return false
@@ -2430,96 +2200,80 @@ local function setup_autocmds()
       end
 
       local info = get_win_info(win)
+      local right_mode = get_right_panel_mode(info)
 
-      if is_right_panel(info) then
+      if right_mode or is_right_panel(info) then
         vim.bo[buf].buflisted = false
-        if vim.api.nvim_win_is_valid(win) then
-          -- Allow in-place buffer switching for Neogit (log/commit/refs views), Dockyard (f/q), and GrugFar (history/preview)
-          vim.wo[win].winfixbuf = not (info.is_neogit or info.is_dockyard or info.is_grugfar or info.is_jira)
-          vim.wo[win].winfixwidth = true
-        end
-        if info.is_neogit then
+        local spec = right_mode and RIGHT_PANELS[right_mode] or nil
+        vim.wo[win].winfixbuf = spec and spec.winfixbuf or false
+        vim.wo[win].winfixwidth = true
+
+        if right_mode == 'neogit' or right_mode == 'dockyard' or right_mode == 'grugfar' or right_mode == 'jira' then
           vim.b[buf].panel_zone = 'right'
-          vim.b[buf].panel_type = 'neogit'
+          vim.b[buf].panel_type = right_mode
           vim.wo[win].spell = false
-          vim.wo[win].wrap = true
-          vim.wo[win].linebreak = true
-          vim.wo[win].breakindent = true
-          RightPanel.active_mode = 'neogit'
-          vim.schedule(function()
-            if vim.api.nvim_win_is_valid(win) then
-              vim.wo[win].wrap = true
-              vim.wo[win].linebreak = true
-              vim.wo[win].breakindent = true
-            end
-            ensure_right_sidebar_precedence()
-            pcall(function()
-              require('lualine').refresh()
-            end)
-          end)
-        elseif info.is_dockyard then
-          vim.b[buf].panel_zone = 'right'
-          vim.b[buf].panel_type = 'dockyard'
-          vim.wo[win].spell = false
-          RightPanel.active_mode = 'dockyard'
-          vim.schedule(function()
-            ensure_right_sidebar_precedence()
-            pcall(function()
-              require('lualine').refresh()
-            end)
-          end)
-        elseif info.is_grugfar then
-          vim.b[buf].panel_zone = 'right'
-          vim.b[buf].panel_type = 'grugfar'
-          vim.wo[win].spell = false
-          vim.wo[win].wrap = true
-          vim.wo[win].linebreak = true
-          vim.wo[win].breakindent = true
-          RightPanel.active_mode = 'grugfar'
-          vim.schedule(function()
-            if vim.api.nvim_win_is_valid(win) then
-              vim.wo[win].wrap = true
-              vim.wo[win].linebreak = true
-              vim.wo[win].breakindent = true
-            end
-            ensure_right_sidebar_precedence()
-            pcall(function()
-              require('lualine').refresh()
-            end)
-          end)
-        elseif info.is_jira then
-          vim.b[buf].panel_zone = 'right'
-          vim.b[buf].panel_type = 'jira'
-          vim.wo[win].spell = false
-          local is_board = (vim.bo[buf].filetype == 'jira-board')
-          vim.wo[win].wrap = not is_board
-          if not is_board then
+          RightPanel.active_mode = right_mode
+
+          local should_wrap = (spec and spec.wrap) or (right_mode == 'jira' and ft ~= 'jira-board')
+          if right_mode == 'jira' then
+            vim.wo[win].wrap = should_wrap
+          end
+          if should_wrap then
+            vim.wo[win].wrap = true
             vim.wo[win].linebreak = true
             vim.wo[win].breakindent = true
           end
-          RightPanel.active_mode = 'jira'
+
           vim.schedule(function()
             if vim.api.nvim_win_is_valid(win) then
-              vim.wo[win].wrap = not is_board
+              if right_mode == 'jira' then
+                vim.wo[win].wrap = should_wrap
+              elseif spec and spec.wrap then
+                vim.wo[win].wrap = true
+                vim.wo[win].linebreak = true
+                vim.wo[win].breakindent = true
+              end
             end
             ensure_right_sidebar_precedence()
-            pcall(function()
-              require('lualine').refresh()
-            end)
+            refresh_lualine()
           end)
         end
-      elseif info.is_terminal then
+      elseif info.is_dbout then
         vim.bo[buf].buflisted = false
+        vim.b[buf].panel_zone = 'bottom'
+        vim.b[buf].panel_type = 'dbout'
+        BottomPanel.last_dbout_buf = buf
+        BottomPanel.dbout_open = true
+        BottomPanel.active_mode = 'dbout'
+        hide_terminal_if_visible()
+        close_qf_win(false)
         if vim.api.nvim_win_is_valid(win) then
           vim.wo[win].winfixbuf = true
           vim.wo[win].winfixheight = true
+          vim.schedule(ensure_right_sidebar_precedence)
         end
-      elseif info.is_editor then
+      elseif info.is_qf then
+        vim.bo[buf].buflisted = false
+        vim.b[buf].panel_zone = 'bottom'
+        vim.b[buf].panel_type = 'qf'
+        BottomPanel.last_qf_buf = buf
+        BottomPanel.qf_open = true
+        BottomPanel.active_mode = 'qf'
+        hide_terminal_if_visible()
+        close_dbout_win(false)
         if vim.api.nvim_win_is_valid(win) then
-          vim.wo[win].winfixbuf = false
-          vim.wo[win].winfixwidth = false
-          vim.wo[win].winfixheight = false
+          vim.wo[win].winfixbuf = true
+          vim.wo[win].winfixheight = true
+          vim.schedule(ensure_right_sidebar_precedence)
         end
+      elseif info.is_terminal then
+        vim.bo[buf].buflisted = false
+        vim.wo[win].winfixbuf = true
+        vim.wo[win].winfixheight = true
+      elseif info.is_editor then
+        vim.wo[win].winfixbuf = false
+        vim.wo[win].winfixwidth = false
+        vim.wo[win].winfixheight = false
       end
     end,
   })
@@ -2682,47 +2436,6 @@ local function setup_autocmds()
     end,
   })
 
-  -- Track query results buffer automatically
-  vim.api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
-    group = layout_lock_group,
-    pattern = '*',
-    callback = function(args)
-      local buf = args.buf
-      if not vim.api.nvim_buf_is_valid(buf) then
-        return
-      end
-      local ft = vim.bo[buf].filetype
-      local name = vim.api.nvim_buf_get_name(buf)
-      if (ft == 'dbout' or ft == 'sqmeow-result' or name:find 'sqmeow://result' ~= nil) and ft ~= 'sqmeow-drawer' and not name:find 'drawer' then
-        vim.b[buf].panel_zone = 'bottom'
-        vim.b[buf].panel_type = 'dbout'
-        BottomPanel.last_dbout_buf = buf
-        BottomPanel.dbout_open = true
-        BottomPanel.active_mode = 'dbout'
-        hide_terminal_if_visible()
-        close_qf_win(false)
-        local win = vim.fn.bufwinid(buf)
-        if win and win ~= -1 and vim.api.nvim_win_is_valid(win) then
-          vim.schedule(ensure_right_sidebar_precedence)
-        end
-      elseif ft == 'qf' or vim.bo[buf].buftype == 'quickfix' then
-        vim.b[buf].panel_zone = 'bottom'
-        vim.b[buf].panel_type = 'qf'
-        BottomPanel.last_qf_buf = buf
-        BottomPanel.qf_open = true
-        BottomPanel.active_mode = 'qf'
-        hide_terminal_if_visible()
-        close_dbout_win(false)
-        local win = vim.fn.bufwinid(buf)
-        if win and win ~= -1 and vim.api.nvim_win_is_valid(win) then
-          vim.wo[win].winfixheight = true
-          vim.wo[win].winfixbuf = true
-          vim.schedule(ensure_right_sidebar_precedence)
-        end
-      end
-    end,
-  })
-
   -- Track active terminal instance automatically when entering a terminal buffer
   vim.api.nvim_create_autocmd({ 'BufEnter', 'TermOpen' }, {
     group = layout_lock_group,
@@ -2749,11 +2462,9 @@ end
 Layout.RightPanel = RightPanel
 Layout.BottomPanel = BottomPanel
 Layout.get_win_info = get_win_info
-Layout.find_win_type = find_win_type
 Layout.get_editor_win = get_editor_win
 Layout.get_right_sidebar_win = get_right_sidebar_win
 Layout.equalize_splits = equalize_splits
-Layout.ensure_right_sidebar_precedence = ensure_right_sidebar_precedence
 Layout.reset_window_layout = reset_window_layout
 Layout.editor_split = editor_split
 Layout.smart_close_window = smart_close_window
@@ -2764,18 +2475,12 @@ Layout.navigate_down = smart_navigate_down
 Layout.resize_width = smart_resize_width
 Layout.resize_height = smart_resize_height
 Layout.cleanup_panels_before_save = cleanup_panels_before_save
-Layout.is_database_or_transient_buf = is_database_or_transient_buf
 Layout.get_real_editor_bufs = get_real_editor_bufs
-Layout.setup = setup_autocmds
 
 -- Global backward-compatibility bridges
 _G.RightPanel = RightPanel
 _G.BottomPanel = BottomPanel
-_G.ensure_right_sidebar_precedence = ensure_right_sidebar_precedence
-_G.equalize_splits = equalize_splits
-_G.reset_window_layout = reset_window_layout
 _G.smart_resize_width = smart_resize_width
-_G.smart_resize_height = smart_resize_height
 
 -- Initialize autocommands immediately upon load
 setup_autocmds()

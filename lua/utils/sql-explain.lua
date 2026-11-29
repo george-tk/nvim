@@ -36,13 +36,28 @@ local function ensure_silent_hook()
   local orig_render = result.render
   result.render = function(summary, ...)
     if is_silent_call(summary) then
-      local ok_st, st = pcall(require, 'sqmeow.core.state')
-      if ok_st and st and silent_prev_call ~= nil then
-        st.call = silent_prev_call
-      end
+      local prev = silent_prev_call
+      local cid = summary and summary.call_id
+      vim.schedule(function()
+        local ok_st, st = pcall(require, 'sqmeow.core.state')
+        if ok_st and st and prev ~= nil and st.call and st.call.call_id == cid then
+          st.call = prev
+        end
+      end)
       return
     end
     return orig_render(summary, ...)
+  end
+
+  local ok_st, st = pcall(require, 'sqmeow.core.state')
+  if ok_st and type(st) == 'table' and type(st.record_call) == 'function' then
+    local orig_record = st.record_call
+    st.record_call = function(call, ...)
+      if is_silent_call(call) then
+        return
+      end
+      return orig_record(call, ...)
+    end
   end
 
   local ok_hist, history = pcall(require, 'sqmeow.server.history')
@@ -113,8 +128,17 @@ end
 
 local function is_read_only_sql(sql)
   local clean = strip_leading_comments(sql):upper()
+  if clean:match('^WITH%s') then
+    -- Strip single-quoted string literals before checking for mutating CTEs
+    local padded = ' ' .. clean:gsub("'[^']*'", '') .. ' '
+    for _, kw in ipairs { 'INSERT', 'UPDATE', 'DELETE', 'MERGE' } do
+      if padded:match('[^%w_]' .. kw .. '[^%w_]') then
+        return false
+      end
+    end
+    return true
+  end
   return clean:match('^SELECT%s') ~= nil
-    or clean:match('^WITH%s') ~= nil
     or clean:match('^TABLE%s') ~= nil
     or clean:match('^VALUES%s') ~= nil
 end
@@ -195,11 +219,6 @@ local function enrich_node(node, root_time, root_cost, is_analyze, stats)
       table.insert(flags, 'EST MISMATCH')
     end
   end
-
-  local shared_hit = node['Shared Hit Blocks'] or 0
-  local shared_read = node['Shared Read Blocks'] or 0
-  stats.shared_hit = stats.shared_hit + shared_hit
-  stats.shared_read = stats.shared_read + shared_read
 
   node._meta = {
     total_time = total_time,
@@ -296,7 +315,13 @@ function M.render_plan(plan_doc, raw_json, sql_text, is_analyze, conn_name)
 
   local root_time = entry['Execution Time'] or root['Actual Total Time'] or 0
   local root_cost = root['Total Cost'] or 0
-  local stats = { seq_scans = 0, mismatches = 0, shared_hit = 0, shared_read = 0 }
+  -- PostgreSQL EXPLAIN BUFFERS accumulates child totals into parent nodes, so read totals from root only.
+  local stats = {
+    seq_scans = 0,
+    mismatches = 0,
+    shared_hit = root['Shared Hit Blocks'] or 0,
+    shared_read = root['Shared Read Blocks'] or 0,
+  }
   enrich_node(root, root_time, root_cost, is_analyze, stats)
 
   local ed_win = (_G.RightPanel and _G.RightPanel.get_editor_win and _G.RightPanel.get_editor_win()) or vim.api.nvim_get_current_win()
@@ -429,7 +454,26 @@ function M.render_plan(plan_doc, raw_json, sql_text, is_analyze, conn_name)
     end
   end
 
+  local saved_win_opts = nil
+  local win_opts_keys = { 'wrap', 'linebreak', 'foldenable', 'foldlevel', 'cursorline', 'spell' }
+  local function restore_ed_win_opts()
+    if not saved_win_opts then
+      return
+    end
+    local snap = saved_win_opts
+    saved_win_opts = nil
+    if ed_win and vim.api.nvim_win_is_valid(ed_win) then
+      for k, v in pairs(snap) do
+        pcall(vim.api.nvim_set_option_value, k, v, { scope = 'local', win = ed_win })
+      end
+    end
+  end
+
   if ed_win and vim.api.nvim_win_is_valid(ed_win) then
+    saved_win_opts = {}
+    for _, k in ipairs(win_opts_keys) do
+      saved_win_opts[k] = vim.api.nvim_get_option_value(k, { scope = 'local', win = ed_win })
+    end
     if vim.fn.exists('&winfixbuf') == 1 then
       vim.wo[ed_win].winfixbuf = false
     end
@@ -439,6 +483,12 @@ function M.render_plan(plan_doc, raw_json, sql_text, is_analyze, conn_name)
     vim.wo[ed_win].cursorline = true
     vim.wo[ed_win].spell = false
   end
+
+  vim.api.nvim_create_autocmd('BufWipeout', {
+    buffer = buf,
+    once = true,
+    callback = restore_ed_win_opts,
+  })
 
   draw()
   pcall(vim.api.nvim_win_set_cursor, ed_win, { 6, 0 })
@@ -486,6 +536,7 @@ function M.render_plan(plan_doc, raw_json, sql_text, is_analyze, conn_name)
         end)
       end
     end
+    restore_ed_win_opts()
     if vim.api.nvim_buf_is_valid(buf) then
       pcall(vim.api.nvim_buf_delete, buf, { force = true })
     end
@@ -584,8 +635,29 @@ function M.explain_current()
   local target_id = nil
   local buffered = {}
   local unsub
+  local conn_unsub
+  local timer
+  local finished = false
 
-  local function cleanup_silent(id)
+  local function teardown()
+    if finished then
+      return
+    end
+    finished = true
+    if unsub then
+      unsub()
+      unsub = nil
+    end
+    if conn_unsub then
+      conn_unsub()
+      conn_unsub = nil
+    end
+    if timer and not timer:is_closing() then
+      timer:stop()
+      timer:close()
+    end
+    timer = nil
+    local id = target_id
     if id then
       -- Clear on next tick so sqmeow's own call:state handler finishes first
       vim.schedule(function()
@@ -595,26 +667,18 @@ function M.explain_current()
   end
 
   local function handle_state(payload)
-    if not payload or payload.call_id ~= target_id then
+    if finished or not payload or payload.call_id ~= target_id then
       return
     end
     if payload.state == 'error' or payload.state == 'cancelled' then
-      if unsub then
-        unsub()
-        unsub = nil
-      end
-      cleanup_silent(target_id)
+      teardown()
       vim.schedule(function()
         vim.notify('Explain error: ' .. tostring(payload.error or payload.state), vim.log.levels.ERROR, { title = 'Explain Plan' })
       end)
       return
     end
     if payload.state == 'done' then
-      if unsub then
-        unsub()
-        unsub = nil
-      end
-      cleanup_silent(target_id)
+      teardown()
       vim.schedule(function()
         local reply, verr = rpc.request('rows', {
           call_id = target_id,
@@ -649,6 +713,22 @@ function M.explain_current()
     end
   end)
 
+  conn_unsub = rpc.on('conn:state', function(payload)
+    if payload and payload.id == cid and (payload.state == 'closed' or payload.state == 'error') then
+      teardown()
+      vim.schedule(function()
+        vim.notify('Explain aborted: connection ' .. tostring(payload.state), vim.log.levels.WARN, { title = 'Explain Plan' })
+      end)
+    end
+  end)
+
+  timer = vim.defer_fn(function()
+    if not finished then
+      teardown()
+      vim.notify('Explain timed out waiting for execution plan', vim.log.levels.WARN, { title = 'Explain Plan' })
+    end
+  end, 30000)
+
   silent_in_flight = true
   local call_id, req_err = rpc.request('execute', {
     conn_id = cid,
@@ -659,10 +739,7 @@ function M.explain_current()
   end
   silent_in_flight = false
   if not call_id then
-    if unsub then
-      unsub()
-      unsub = nil
-    end
+    teardown()
     vim.notify('Explain failed: ' .. tostring(req_err), vim.log.levels.ERROR, { title = 'Explain Plan' })
     return
   end

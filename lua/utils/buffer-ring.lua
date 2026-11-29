@@ -11,6 +11,31 @@ M.pinned = {}
 local access_counter = 0
 local last_full_warn_time = 0
 
+local EXCLUDED_FT = {
+  snacks_dashboard = true,
+  snacks_terminal = true,
+  snacks_picker_input = true,
+  qf = true,
+  help = true,
+  notify = true,
+  sqmeow = true,
+  ['sqmeow-drawer'] = true,
+  ['sqmeow-result'] = true,
+  ['sqmeow-output'] = true,
+  dbout = true,
+  dbui = true,
+  gitcommit = true,
+  gitrebase = true,
+  ['grug-far'] = true,
+  ['grug-far-help'] = true,
+  ['grug-far-history'] = true,
+  dockyard = true,
+  ['dockyard-logs'] = true,
+  ['dockyard-files'] = true,
+  dockyard_popup = true,
+  ['jira-board'] = true,
+}
+
 --- Check if a buffer qualifies to be tracked in the 4-slot ring
 ---@param buf integer
 ---@return boolean
@@ -55,31 +80,7 @@ function M.is_qualifying(buf)
   end
 
   -- Blacklisted filetypes: tools, panels, git, terminal
-  local excluded = {
-    snacks_dashboard = true,
-    snacks_terminal = true,
-    snacks_picker_input = true,
-    qf = true,
-    help = true,
-    notify = true,
-    sqmeow = true,
-    ['sqmeow-drawer'] = true,
-    ['sqmeow-result'] = true,
-    ['sqmeow-output'] = true,
-    dbout = true,
-    dbui = true,
-    gitcommit = true,
-    gitrebase = true,
-    ['grug-far'] = true,
-    ['grug-far-help'] = true,
-    ['grug-far-history'] = true,
-    dockyard = true,
-    ['dockyard-logs'] = true,
-    ['dockyard-files'] = true,
-    dockyard_popup = true,
-    ['jira-board'] = true,
-  }
-  if excluded[filetype] then
+  if EXCLUDED_FT[filetype] then
     return false
   end
 
@@ -88,7 +89,15 @@ function M.is_qualifying(buf)
     return false
   end
 
-  if name:match '^fugitive://' or name:match '^diffview://' or name:match '^term://' or name:match '^octo://' or name:match '^dockyard://' or name:find('Jira: ', 1, true) or name:find('Jira Edit: ', 1, true) then
+  if
+    name:match '^fugitive://'
+    or name:match '^diffview://'
+    or name:match '^term://'
+    or name:match '^octo://'
+    or name:match '^dockyard://'
+    or name:find('Jira: ', 1, true)
+    or name:find('Jira Edit: ', 1, true)
+  then
     return false
   end
 
@@ -135,11 +144,11 @@ function M.on_buf_enter(buf)
   end
 
   M.clean_slots()
-  M.touch(buf)
 
-  -- Already tracked in a fixed slot? Nothing to allocate
+  -- Already tracked in a fixed slot? Update LRU timestamp and return
   local existing_slot = M.find_slot(buf)
   if existing_slot then
+    M.touch(buf)
     return
   end
 
@@ -147,6 +156,7 @@ function M.on_buf_enter(buf)
   for i = 1, M.max_slots do
     if M.slots[i] == nil then
       M.slots[i] = buf
+      M.touch(buf)
       return
     end
   end
@@ -158,14 +168,11 @@ function M.on_buf_enter(buf)
 
   for i = 1, M.max_slots do
     local b = M.slots[i]
-    if b and b ~= buf and not M.pinned[b] then
-      -- Option A: Skip modified buffers to guarantee zero data loss
-      if not vim.bo[b].modified then
-        local t = M.access_times[b] or 0
-        if t < oldest_time then
-          oldest_time = t
-          lru_slot = i
-        end
+    if b and b ~= buf and not M.pinned[b] and not vim.bo[b].modified then
+      local t = M.access_times[b] or 0
+      if t < oldest_time then
+        oldest_time = t
+        lru_slot = i
       end
     end
   end
@@ -176,6 +183,7 @@ function M.on_buf_enter(buf)
     M.slots[lru_slot] = buf
     M.access_times[victim] = nil
     M.pinned[victim] = nil
+    M.touch(buf)
 
     -- Safely close the evicted buffer without disturbing window splits
     vim.schedule(function()
@@ -204,9 +212,9 @@ function M.on_buf_delete(buf)
   local slot = M.find_slot(buf)
   if slot then
     M.slots[slot] = nil
-    M.access_times[buf] = nil
-    M.pinned[buf] = nil
   end
+  M.access_times[buf] = nil
+  M.pinned[buf] = nil
 end
 
 --- Find an appropriate editor window that can accept buffer changes
@@ -230,19 +238,19 @@ local function switch_to_buf(target)
     return
   end
 
-  -- If target is already visible in an editor window in current tab, simply focus it
+  -- If target is already visible in a non-floating window in current tab, simply focus it
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w) == target then
-      vim.api.nvim_set_current_win(w)
-      return
+      local cfg = vim.api.nvim_win_get_config(w)
+      if not cfg.relative or cfg.relative == '' then
+        vim.api.nvim_set_current_win(w)
+        return
+      end
     end
   end
 
   local win = get_target_window()
   if win and vim.api.nvim_win_is_valid(win) then
-    if vim.fn.exists '&winfixbuf' == 1 and vim.wo[win].winfixbuf then
-      vim.wo[win].winfixbuf = false
-    end
     vim.api.nvim_set_current_win(win)
     pcall(vim.api.nvim_win_set_buf, win, target)
   else
@@ -334,32 +342,16 @@ end
 ---@param prompt string
 ---@param callback fun(choice: { ft: string, text: string })
 function M.select_filetype(prompt, callback)
-  local items = get_filetype_items()
-  local ok_snacks, snacks = pcall(require, 'snacks')
-
-  if ok_snacks and snacks.picker and snacks.picker.select then
-    snacks.picker.select(items, {
-      prompt = prompt or 'Select Filetype',
-      format_item = function(item)
-        return item.text
-      end,
-    }, function(choice)
-      if choice then
-        callback(choice)
-      end
-    end)
-  else
-    vim.ui.select(items, {
-      prompt = prompt or 'Select Filetype',
-      format_item = function(item)
-        return item.text
-      end,
-    }, function(choice)
-      if choice then
-        callback(choice)
-      end
-    end)
-  end
+  vim.ui.select(get_filetype_items(), {
+    prompt = prompt or 'Select Filetype',
+    format_item = function(item)
+      return item.text
+    end,
+  }, function(choice)
+    if choice then
+      callback(choice)
+    end
+  end)
 end
 
 --- Open a new blank buffer for editing
@@ -368,14 +360,6 @@ end
 ---@return integer buf The new buffer ID
 function M.new_buffer(filetype, target_slot)
   local win = get_target_window()
-  if not win or not vim.api.nvim_win_is_valid(win) then
-    win = vim.api.nvim_get_current_win()
-  end
-
-  if vim.fn.exists '&winfixbuf' == 1 and vim.wo[win].winfixbuf then
-    vim.wo[win].winfixbuf = false
-  end
-
   vim.api.nvim_set_current_win(win)
 
   local buf = vim.api.nvim_create_buf(true, false)
@@ -384,15 +368,28 @@ function M.new_buffer(filetype, target_slot)
   vim.bo[buf].swapfile = true
   vim.b[buf].is_user_buffer = true
 
+  -- Assign explicit target slot BEFORE nvim_win_set_buf so BufWinEnter/BufEnter never duplicates it
+  local has_target = target_slot and target_slot >= 1 and target_slot <= M.max_slots
+  if has_target then
+    M.clean_slots()
+    local existing = M.find_slot(buf)
+    if existing and existing ~= target_slot then
+      M.slots[existing] = nil
+    end
+    local prev = M.slots[target_slot]
+    if prev and prev ~= buf then
+      M.access_times[prev] = nil
+      M.pinned[prev] = nil
+    end
+    M.slots[target_slot] = buf
+    M.touch(buf)
+  end
+
   vim.api.nvim_win_set_buf(win, buf)
   if filetype and filetype ~= '' then
     vim.bo[buf].filetype = filetype
   end
-  if target_slot and target_slot >= 1 and target_slot <= M.max_slots then
-    M.clean_slots()
-    M.slots[target_slot] = buf
-    M.touch(buf)
-  else
+  if not has_target then
     M.on_buf_enter(buf)
   end
   pcall(function()
@@ -505,67 +502,30 @@ function M.is_pinned(buf)
   return M.pinned[buf] == true
 end
 
--- Resolve active highlight matching current mode
-local function get_active_hl()
-  local ok, hl = pcall(require, 'lualine.highlight')
-  if ok and hl.get_mode_suffix then
-    local name = 'lualine_a' .. hl.get_mode_suffix()
-    if vim.fn.hlexists(name) == 1 then
-      return name
-    end
-  end
-  return 'BufferRingActive'
-end
+local SQL_FT = { sql = true, mysql = true, plsql = true, surql = true, cql = true }
 
-local function get_active_cap_hl()
-  local ok, hl = pcall(require, 'lualine.highlight')
-  if ok and hl.get_mode_suffix then
-    local cap = 'LualinePillCapActive' .. hl.get_mode_suffix()
-    if vim.fn.hlexists(cap) == 1 then
-      return cap
-    end
+local function parse_db_tag(raw, tag, prefix, fallback)
+  local val = raw:match('%[' .. tag .. ': (.-)%]')
+  if val then
+    val = val:gsub('%s*%(%d+%)', '')
+    val = val:match '%.([^%.]+)$' or val
+    return prefix .. val
   end
-  return 'LualinePillCapActive_normal'
-end
-
-local function get_active_num_hl()
-  local ok, hl = pcall(require, 'lualine.highlight')
-  if ok and hl.get_mode_suffix then
-    local num = 'LualinePillNumActive' .. hl.get_mode_suffix()
-    if vim.fn.hlexists(num) == 1 then
-      return num
-    end
-  end
-  return 'LualinePillNumActive_normal'
-end
-
--- Resolve inactive highlight (pill surface background with text color)
-local function get_inactive_hl()
-  local ok, hl = pcall(require, 'lualine.highlight')
-  if ok and hl.get_mode_suffix then
-    local name = 'lualine_b' .. hl.get_mode_suffix()
-    if vim.fn.hlexists(name) == 1 then
-      return name
-    end
-  end
-  return 'BufferRingInactive'
+  return fallback
 end
 
 --- Format the 4-slot ring for Lualine as a dynamic pill
 ---@return string
 function M.lualine_component()
   M.clean_slots()
+  local ok_l, layout = pcall(require, 'utils.layout')
   local cur_buf = vim.api.nvim_get_current_buf()
   if M.find_slot(cur_buf) == nil then
-    local ok_l, layout = pcall(require, 'utils.layout')
     local ed_win = ok_l and layout.get_editor_win and layout.get_editor_win() or nil
     if ed_win and vim.api.nvim_win_is_valid(ed_win) then
       cur_buf = vim.api.nvim_win_get_buf(ed_win)
     end
   end
-  local active_hl = get_active_hl()
-  local inactive_hl = get_inactive_hl()
-  local entries = {}
 
   local max_slot = 0
   for i = 1, M.max_slots do
@@ -579,48 +539,29 @@ function M.lualine_component()
     return ''
   end
 
+  local hls = ok_l and layout.get_pill_highlights('BufferRingActive', 'BufferRingInactive')
+    or { active = 'BufferRingActive', inactive = 'BufferRingInactive', active_cap = 'LualinePillCapActive_normal', active_num = 'LualinePillNumActive_normal' }
+  local entries = {}
+
   for i = 1, max_slot do
     local b = M.slots[i]
     if b and vim.api.nvim_buf_is_valid(b) then
       local is_active = (b == cur_buf)
       local raw = vim.api.nvim_buf_get_name(b)
       local name = vim.fs.basename(raw)
-
       local ft = vim.bo[b].filetype
-      local is_db = ft == 'sql'
-        or ft == 'mysql'
-        or ft == 'plsql'
-        or ft == 'surql'
-        or ft == 'cql'
-        or vim.b[b].is_preview_buffer
-        or vim.b[b].sqmeow_connection
-        or vim.b[b].db_name
-        or raw:match '%[Preview: '
-        or raw:match '%[Alter: '
-        or raw:match '%[Routine: '
-        or raw:find 'sqmeow://'
 
-      if vim.b[b].is_preview_buffer or raw:match '%[Preview: ' then
-        local tbl = raw:match '%[Preview: (.-)%]'
-        if tbl then
-          tbl = tbl:gsub('%s*%(%d+%)', '')
-          tbl = tbl:match '%.([^%.]+)$' or tbl
-        end
-        name = tbl and tbl or 'preview'
-      elseif raw:match '%[Alter: ' then
-        local tbl = raw:match '%[Alter: (.-)%]'
-        if tbl then
-          tbl = tbl:gsub('%s*%(%d+%)', '')
-          tbl = tbl:match '%.([^%.]+)$' or tbl
-        end
-        name = tbl and ('alter:' .. tbl) or 'alter'
-      elseif raw:match '%[Routine: ' then
-        local routine = raw:match '%[Routine: (.-)%]'
-        if routine then
-          routine = routine:gsub('%s*%(%d+%)', '')
-          routine = routine:match '%.([^%.]+)$' or routine
-        end
-        name = routine and ('routine:' .. routine) or 'routine'
+      local is_preview = vim.b[b].is_preview_buffer or raw:match '%[Preview: '
+      local is_alter = not is_preview and raw:match '%[Alter: '
+      local is_routine = not is_preview and not is_alter and raw:match '%[Routine: '
+      local is_db = SQL_FT[ft] or is_preview or is_alter or is_routine or vim.b[b].sqmeow_connection or vim.b[b].db_name or raw:find 'sqmeow://'
+
+      if is_preview then
+        name = parse_db_tag(raw, 'Preview', '', 'preview')
+      elseif is_alter then
+        name = parse_db_tag(raw, 'Alter', 'alter:', 'alter')
+      elseif is_routine then
+        name = parse_db_tag(raw, 'Routine', 'routine:', 'routine')
       elseif name == '' then
         name = '[No Name]'
       end
@@ -642,8 +583,8 @@ function M.lualine_component()
 
       local modified = vim.bo[b].modified and ' ●' or ''
       local pin = M.pinned[b] and '󰐃 ' or ''
-      local hl = is_active and active_hl or inactive_hl
-      local num_hl = is_active and get_active_num_hl() or 'LualinePillSep'
+      local hl = is_active and hls.active or hls.inactive
+      local num_hl = is_active and hls.active_num or 'LualinePillSep'
 
       table.insert(entries, {
         is_active = is_active,
@@ -662,22 +603,7 @@ function M.lualine_component()
     end
   end
 
-  local active_cap = get_active_cap_hl()
-  local left_cap_hl = entries[1].is_active and active_cap or 'LualinePillCap'
-  local right_cap_hl = entries[#entries].is_active and active_cap or 'LualinePillCap'
-
-  local parts = {}
-  for idx, entry in ipairs(entries) do
-    table.insert(parts, entry.text)
-    if idx < #entries then
-      local next_entry = entries[idx + 1]
-      if entry.is_empty or next_entry.is_empty or (not entry.is_active and not next_entry.is_active) then
-        table.insert(parts, '%#LualinePillSep#|%*')
-      end
-    end
-  end
-
-  return string.format('%%#%s#%%*%s%%#%s#%%*', left_cap_hl, table.concat(parts, ''), right_cap_hl)
+  return layout.render_pill(entries, hls.active_cap)
 end
 
 --- Setup autocommands for automatic slot management

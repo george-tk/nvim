@@ -84,8 +84,7 @@ local function parse_smart_cmd(parts)
 
   -- General tools (git, cargo, make, pytest, etc.): take binary + first non-flag argument
   if clean[2] and not clean[2]:match '^%-' then
-    local sub = vim.fs.basename(clean[2])
-    return bin .. ' ' .. sub
+    return bin .. ' ' .. vim.fs.basename(clean[2])
   end
 
   return bin
@@ -109,7 +108,10 @@ local function get_terminal_process_info(buf)
   if not pid or pid <= 0 then
     local job_id = vim.b[buf].terminal_job_id
     if job_id then
-      pid = vim.fn.jobpid(job_id)
+      local ok_pid, jpid = pcall(vim.fn.jobpid, job_id)
+      if ok_pid then
+        pid = jpid
+      end
     end
   end
 
@@ -177,13 +179,11 @@ local function get_terminal_process_info(buf)
     end
 
     -- If foreground process could not be read, treat as running with last command or comm
-    local fallback = vim.b[buf].terminal_last_cmd or resolve_fallback_label(buf)
-    return fallback, true
+    return vim.b[buf].terminal_last_cmd or resolve_fallback_label(buf), true
   end
 
   -- Idle state: return retained last command (or fallback shell)
-  local idle_cmd = vim.b[buf].terminal_last_cmd or resolve_fallback_label(buf)
-  return idle_cmd, false
+  return vim.b[buf].terminal_last_cmd or resolve_fallback_label(buf), false
 end
 
 local order_seq = 0
@@ -234,8 +234,7 @@ local function resolve_dbout_label(buf)
     end
     local ed_win = _G.RightPanel and _G.RightPanel.get_editor_win and _G.RightPanel.get_editor_win()
     if ed_win and vim.api.nvim_win_is_valid(ed_win) then
-      local ed_buf = vim.api.nvim_win_get_buf(ed_win)
-      local ed_tbl = db_utils.get_active_table(ed_buf)
+      local ed_tbl = db_utils.get_active_table(vim.api.nvim_win_get_buf(ed_win))
       if ed_tbl and ed_tbl ~= '' then
         return strip_schema(ed_tbl)
       end
@@ -298,6 +297,10 @@ local function resolve_qf_label()
   return base
 end
 
+local function is_dbout_buf(ft, name)
+  return (ft == 'dbout' or ft == 'sqmeow-result' or name:find 'sqmeow://result' ~= nil) and ft ~= 'sqmeow-drawer' and not name:find 'drawer'
+end
+
 -- Collect all qualifying bottom panel items (Terminals, SQL Results, Quickfix) in visual opening order
 function M.get_terminals()
   local now = uv.hrtime() / 1e6
@@ -306,11 +309,12 @@ function M.get_terminals()
   end
 
   local terms = {}
-  local seen_term = {}
+  local seen_buf = {}
+  local seen_id = {}
 
   -- 1. Query Snacks terminal list (canonical registry of active Snacks terminals)
   local ok_snacks, snacks_term = pcall(function()
-    return Snacks.terminal.list()
+    return Snacks and Snacks.terminal and Snacks.terminal.list()
   end)
   if ok_snacks and type(snacks_term) == 'table' then
     for _, t in ipairs(snacks_term) do
@@ -321,9 +325,10 @@ function M.get_terminals()
         local is_dbout = bname:find '/sqmeow/' or bname:find '/db_ui/'
         if not is_opencode and not is_dbout then
           local st = vim.b[t.buf].snacks_terminal
-          local id = (t.opts and t.opts.count) or (st and st.id) or 1
-          if not seen_term[id] then
-            seen_term[id] = true
+          local id = (t.opts and t.opts.count) or (st and st.id) or ('buf_' .. t.buf)
+          if not seen_buf[t.buf] and not seen_id[id] then
+            seen_buf[t.buf] = true
+            seen_id[id] = true
             local cmd, is_running = get_terminal_process_info(t.buf)
             table.insert(terms, {
               kind = 'terminal',
@@ -340,35 +345,50 @@ function M.get_terminals()
     end
   end
 
-  -- 2. Fallback to scanning open loaded terminal buffers
+  -- 2. Single-pass buffer scan: fallback terminals + fallback dbout/qf lookup
+  local fallback_dbout_buf = nil
+  local fallback_qf_buf = nil
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_is_loaded(buf) then
+    if vim.api.nvim_buf_is_valid(buf) then
       local ft = vim.bo[buf].filetype
       local bt = vim.bo[buf].buftype
-      local bname = vim.api.nvim_buf_get_name(buf):lower()
-      local is_term = (bt == 'terminal' or ft == 'snacks_terminal' or ft == 'terminal' or bname:find '^term://' ~= nil)
-      local st = vim.b[buf].snacks_terminal
-      local is_opencode = vim.b[buf].panel_type == 'opencode'
-        or ft:match 'opencode' ~= nil
-        or bname:find ':%S*opencode' ~= nil
-        or (st and tostring(st.cmd):find 'opencode' ~= nil)
-      local is_dbout = ft == 'dbout' or ft == 'sqmeow-result' or bname:find '/sqmeow/' or bname:find '/db_ui/'
-      local is_neogit_console = ft == 'NeogitConsole' or ft:match '^Neogit' ~= nil or bname:find 'neogitconsole' ~= nil
+      local raw_name = vim.api.nvim_buf_get_name(buf)
 
-      if is_term and not is_opencode and not is_dbout and not is_neogit_console then
-        local id = (st and st.id) or 1
-        if not seen_term[id] then
-          seen_term[id] = true
-          local cmd, is_running = get_terminal_process_info(buf)
-          table.insert(terms, {
-            kind = 'terminal',
-            id = id,
-            buf = buf,
-            icon = ' ',
-            cmd = cmd,
-            is_running = is_running,
-            order = ensure_order(buf),
-          })
+      if not fallback_dbout_buf and is_dbout_buf(ft, raw_name) then
+        fallback_dbout_buf = buf
+      elseif not fallback_qf_buf and (ft == 'qf' or bt == 'quickfix') then
+        fallback_qf_buf = buf
+      end
+
+      if not seen_buf[buf] and vim.api.nvim_buf_is_loaded(buf) then
+        local bname = raw_name:lower()
+        local is_term = (bt == 'terminal' or ft == 'snacks_terminal' or ft == 'terminal' or bname:find '^term://' ~= nil)
+        if is_term then
+          local st = vim.b[buf].snacks_terminal
+          local is_opencode = vim.b[buf].panel_type == 'opencode'
+            or ft:match 'opencode' ~= nil
+            or bname:find ':%S*opencode' ~= nil
+            or (st and tostring(st.cmd):find 'opencode' ~= nil)
+          local is_dbout = ft == 'dbout' or ft == 'sqmeow-result' or bname:find '/sqmeow/' or bname:find '/db_ui/'
+          local is_neogit_console = ft == 'NeogitConsole' or ft:match '^Neogit' ~= nil or bname:find 'neogitconsole' ~= nil
+
+          if not is_opencode and not is_dbout and not is_neogit_console then
+            local id = (st and st.id) or ('buf_' .. buf)
+            if not seen_id[id] then
+              seen_buf[buf] = true
+              seen_id[id] = true
+              local cmd, is_running = get_terminal_process_info(buf)
+              table.insert(terms, {
+                kind = 'terminal',
+                id = id,
+                buf = buf,
+                icon = ' ',
+                cmd = cmd,
+                is_running = is_running,
+                order = ensure_order(buf),
+              })
+            end
+          end
         end
       end
     end
@@ -382,7 +402,7 @@ function M.get_terminals()
         local ft = vim.bo[b].filetype
         local bt = vim.bo[b].buftype
         local name = vim.api.nvim_buf_get_name(b)
-        if (ft == 'dbout' or ft == 'sqmeow-result' or name:find 'sqmeow://result') and ft ~= 'sqmeow-drawer' and not name:find 'drawer' then
+        if is_dbout_buf(ft, name) then
           if _G.BottomPanel then
             _G.BottomPanel.dbout_open = true
             _G.BottomPanel.last_dbout_buf = b
@@ -403,16 +423,9 @@ function M.get_terminals()
   if _G.BottomPanel and _G.BottomPanel.dbout_open then
     local dbout_buf = _G.BottomPanel.last_dbout_buf
     if not (dbout_buf and vim.api.nvim_buf_is_valid(dbout_buf)) then
-      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-        if vim.api.nvim_buf_is_valid(buf) then
-          local ft = vim.bo[buf].filetype
-          local name = vim.api.nvim_buf_get_name(buf)
-          if (ft == 'dbout' or ft == 'sqmeow-result' or name:find 'sqmeow://result') and ft ~= 'sqmeow-drawer' and not name:find 'drawer' then
-            dbout_buf = buf
-            _G.BottomPanel.last_dbout_buf = buf
-            break
-          end
-        end
+      dbout_buf = fallback_dbout_buf
+      if dbout_buf then
+        _G.BottomPanel.last_dbout_buf = dbout_buf
       end
     end
     if dbout_buf and vim.api.nvim_buf_is_valid(dbout_buf) then
@@ -449,12 +462,9 @@ function M.get_terminals()
   if _G.BottomPanel and _G.BottomPanel.qf_open then
     local qf_buf = _G.BottomPanel.last_qf_buf
     if not (qf_buf and vim.api.nvim_buf_is_valid(qf_buf)) then
-      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-        if vim.api.nvim_buf_is_valid(buf) and (vim.bo[buf].filetype == 'qf' or vim.bo[buf].buftype == 'quickfix') then
-          qf_buf = buf
-          _G.BottomPanel.last_qf_buf = buf
-          break
-        end
+      qf_buf = fallback_qf_buf
+      if qf_buf then
+        _G.BottomPanel.last_qf_buf = qf_buf
       end
     end
     if qf_buf and vim.api.nvim_buf_is_valid(qf_buf) then
@@ -489,49 +499,6 @@ function M.invalidate()
   cache.timestamp = 0
 end
 
--- Resolve active highlight matching current mode
-local function get_active_hl()
-  local ok, hl = pcall(require, 'lualine.highlight')
-  if ok and hl.get_mode_suffix then
-    local name = 'lualine_a' .. hl.get_mode_suffix()
-    if vim.fn.hlexists(name) == 1 then
-      return name
-    end
-  end
-  return 'TerminalTrackerActive'
-end
-
-local function get_active_cap_hl()
-  local ok, hl = pcall(require, 'lualine.highlight')
-  if ok and hl.get_mode_suffix then
-    local cap = 'LualinePillCapActive' .. hl.get_mode_suffix()
-    if vim.fn.hlexists(cap) == 1 then
-      return cap
-    end
-  end
-  return 'LualinePillCapActive_normal'
-end
-
--- Resolve inactive highlight (pill surface background with text color)
-local function get_inactive_hl()
-  local ok, hl = pcall(require, 'lualine.highlight')
-  if ok and hl.get_mode_suffix then
-    local name = 'lualine_b' .. hl.get_mode_suffix()
-    if vim.fn.hlexists(name) == 1 then
-      return name
-    end
-  end
-  return 'TerminalTrackerInactive'
-end
-
--- Resolve running highlight (pill surface background with vibrant green accent)
-local function get_running_hl()
-  if vim.fn.hlexists 'TerminalTrackerRunning' == 1 then
-    return 'TerminalTrackerRunning'
-  end
-  return get_inactive_hl()
-end
-
 -- Lualine component formatter (dynamic pill)
 function M.lualine_component()
   local terms = M.get_terminals()
@@ -539,37 +506,22 @@ function M.lualine_component()
     return ''
   end
 
+  local layout = require 'utils.layout'
+  local hls = layout.get_pill_highlights('TerminalTrackerActive', 'TerminalTrackerInactive')
+  local running_hl = (vim.fn.hlexists 'TerminalTrackerRunning' == 1) and 'TerminalTrackerRunning' or hls.inactive
+
   local cur_win = vim.api.nvim_get_current_win()
   local cur_buf = vim.api.nvim_get_current_buf()
   local win_buf = vim.api.nvim_win_is_valid(cur_win) and vim.api.nvim_win_get_buf(cur_win) or cur_buf
-  local active_hl = get_active_hl()
-  local inactive_hl = get_inactive_hl()
-  local running_hl = get_running_hl()
 
   -- Dynamic character budget: 16 chars for 1 terminal, 11 for 2 terminals, 8 for 3+ terminals
   local num_terms = #terms
-  local budget = 16
-  if num_terms == 2 then
-    budget = 11
-  elseif num_terms >= 3 then
-    budget = 8
-  end
-
-  local active_num_hl = 'LualinePillNumActive_normal'
-  local ok_hl, lhl = pcall(require, 'lualine.highlight')
-  if ok_hl and lhl.get_mode_suffix then
-    local num_name = 'LualinePillNumActive' .. lhl.get_mode_suffix()
-    if vim.fn.hlexists(num_name) == 1 then
-      active_num_hl = num_name
-    end
-  end
+  local budget = num_terms >= 3 and 8 or (num_terms == 2 and 11 or 16)
 
   local entries = {}
-
   for idx, t in ipairs(terms) do
     local is_active = (t.buf == cur_buf or t.buf == win_buf)
-    local raw_cmd = t.cmd or 'zsh'
-    local truncated = truncate(raw_cmd, budget)
+    local truncated = truncate(t.cmd or 'zsh', budget)
     local prefix = t.icon or ''
     local label
     if t.kind == 'dbout' then
@@ -581,15 +533,8 @@ function M.lualine_component()
       label = prefix .. (t.is_running and (truncated .. ' ') or truncated)
     end
 
-    local hl
-    if is_active then
-      hl = active_hl
-    elseif t.is_running then
-      hl = running_hl
-    else
-      hl = inactive_hl
-    end
-    local num_hl = is_active and active_num_hl or 'LualinePillSep'
+    local hl = is_active and hls.active or (t.is_running and running_hl or hls.inactive)
+    local num_hl = is_active and hls.active_num or 'LualinePillSep'
 
     table.insert(entries, {
       is_active = is_active,
@@ -597,22 +542,7 @@ function M.lualine_component()
     })
   end
 
-  local active_cap = get_active_cap_hl()
-  local left_cap_hl = entries[1].is_active and active_cap or 'LualinePillCap'
-  local right_cap_hl = entries[#entries].is_active and active_cap or 'LualinePillCap'
-
-  local parts = {}
-  for idx, entry in ipairs(entries) do
-    table.insert(parts, entry.text)
-    if idx < #entries then
-      local next_entry = entries[idx + 1]
-      if not entry.is_active and not next_entry.is_active then
-        table.insert(parts, '%#LualinePillSep#|%*')
-      end
-    end
-  end
-
-  return string.format('%%#%s#%%*%s%%#%s#%%*', left_cap_hl, table.concat(parts, ''), right_cap_hl)
+  return layout.render_pill(entries, hls.active_cap)
 end
 
 -- Compact green icons indicator for background running terminals / SQL queries / AI prompts
@@ -661,38 +591,51 @@ end
 
 -- Setup autocommands to invalidate cache and refresh lualine on terminal lifecycle events
 function M.setup()
+  local group = vim.api.nvim_create_augroup('UserTerminalTracker', { clear = true })
+
   local function setup_tracker_highlights()
     local ok, ctp = pcall(require, 'catppuccin.palettes')
     local C = ok and ctp.get_palette 'mocha' or {}
-    local green = C.green or '#a6e3a1'
-    local pill_bg = C.surface0 or '#313244'
-    vim.api.nvim_set_hl(0, 'TerminalTrackerRunning', { bg = pill_bg, fg = green, bold = true })
+    vim.api.nvim_set_hl(0, 'TerminalTrackerRunning', {
+      bg = C.surface0 or '#313244',
+      fg = C.green or '#a6e3a1',
+      bold = true,
+    })
   end
 
   setup_tracker_highlights()
   vim.api.nvim_create_autocmd('ColorScheme', {
+    group = group,
     callback = setup_tracker_highlights,
   })
 
-  local group = vim.api.nvim_create_augroup('UserTerminalTracker', { clear = true })
-  vim.api.nvim_create_autocmd({
-    'TermOpen',
-    'TermClose',
-    'BufWipeout',
-    'BufDelete',
-    'TermEnter',
-    'TermLeave',
-    'FileType',
-    'BufWinEnter',
-  }, {
+  local function on_tracker_change()
+    M.invalidate()
+    pcall(function()
+      require('lualine').refresh()
+    end)
+  end
+
+  vim.api.nvim_create_autocmd({ 'TermOpen', 'TermClose', 'BufWipeout', 'BufDelete', 'TermEnter', 'TermLeave' }, {
     group = group,
-    callback = function()
-      M.invalidate()
-      pcall(function()
-        require('lualine').refresh()
-      end)
-    end,
+    callback = on_tracker_change,
     desc = 'Invalidate terminal tracker cache on terminal lifecycle events',
+  })
+
+  vim.api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
+    group = group,
+    callback = function(args)
+      local buf = args.buf
+      if not vim.api.nvim_buf_is_valid(buf) then
+        return
+      end
+      local ft = vim.bo[buf].filetype
+      local bt = vim.bo[buf].buftype
+      if bt == 'terminal' or bt == 'quickfix' or ft == 'snacks_terminal' or ft == 'terminal' or ft == 'dbout' or ft == 'sqmeow-result' or ft == 'qf' then
+        on_tracker_change()
+      end
+    end,
+    desc = 'Invalidate terminal tracker cache when bottom-panel buffers open',
   })
 end
 

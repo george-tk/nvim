@@ -18,21 +18,27 @@ return {
                 ['<C-j>'] = {
                   function()
                     vim.cmd 'stopinsert'
-                    _G.BottomPanel.toggle_active()
+                    if _G.BottomPanel and _G.BottomPanel.toggle_active then
+                      _G.BottomPanel.toggle_active()
+                    end
                   end,
                   mode = { 'i', 'n' },
                   desc = 'Bottom Output',
                 },
                 ['<M-h>'] = {
                   function()
-                    _G.smart_resize_width(-3)
+                    if _G.smart_resize_width then
+                      _G.smart_resize_width(-3)
+                    end
                   end,
                   mode = { 'i', 'n' },
                   desc = 'Expand Explorer',
                 },
                 ['<M-l>'] = {
                   function()
-                    _G.smart_resize_width(3)
+                    if _G.smart_resize_width then
+                      _G.smart_resize_width(3)
+                    end
                   end,
                   mode = { 'i', 'n' },
                   desc = 'Shrink Explorer',
@@ -43,21 +49,27 @@ return {
               keys = {
                 ['<C-j>'] = {
                   function()
-                    _G.BottomPanel.toggle_active()
+                    if _G.BottomPanel and _G.BottomPanel.toggle_active then
+                      _G.BottomPanel.toggle_active()
+                    end
                   end,
                   mode = { 'n' },
                   desc = 'Bottom Output',
                 },
                 ['<M-h>'] = {
                   function()
-                    _G.smart_resize_width(-3)
+                    if _G.smart_resize_width then
+                      _G.smart_resize_width(-3)
+                    end
                   end,
                   mode = { 'n' },
                   desc = 'Expand Explorer',
                 },
                 ['<M-l>'] = {
                   function()
-                    _G.smart_resize_width(3)
+                    if _G.smart_resize_width then
+                      _G.smart_resize_width(3)
+                    end
                   end,
                   mode = { 'n' },
                   desc = 'Shrink Explorer',

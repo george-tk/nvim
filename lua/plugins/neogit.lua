@@ -17,10 +17,12 @@ return {
     'nvim-lua/plenary.nvim', -- required
     {
       'sindrets/diffview.nvim', -- Diff integration (transient overlay, no tab bar, `q` closes)
-      init = function()
-        vim.opt.showtabline = 0
-      end,
       opts = {
+        hooks = {
+          view_opened = function()
+            vim.opt.showtabline = 0
+          end,
+        },
         keymaps = {
           view = {
             { 'n', 'q', '<cmd>DiffviewClose<CR>', { desc = 'Close Diffview' } },
@@ -277,7 +279,7 @@ return {
             end
             pcall(vim.api.nvim_win_close, winid, true)
           end
-          pcall(vim.api.nvim_buf_delete, self.handle, { force = force or true })
+          pcall(vim.api.nvim_buf_delete, self.handle, { force = force == true })
           if is_subsplit and anchor and vim.api.nvim_win_is_valid(anchor) then
             pcall(vim.api.nvim_set_current_win, anchor)
           end
@@ -349,8 +351,7 @@ return {
             end
           end
 
-          local prev_wfb = vim.wo[ed_win].winfixbuf
-          if prev_wfb then
+          if vim.wo[ed_win].winfixbuf then
             vim.wo[ed_win].winfixbuf = false
           end
 
@@ -494,47 +495,30 @@ return {
       local state_dir = vim.fn.stdpath 'state'
       vim.fn.mkdir(state_dir, 'p')
       local gpg_wrapper_path = state_dir .. '/neogit-gpg-loopback.sh'
-      local wrapper_script = table.concat({
+      local wrapper_lines = {
         '#!/usr/bin/env sh',
         'gpg_bin="${NEOGIT_REAL_GPG:-gpg}"',
         'case "$1" in',
         '  -Y) exec ssh-keygen "$@" ;;',
         'esac',
-        'gnupg_home="${GNUPGHOME:-$HOME/.gnupg}"',
-        'if [ -d "$gnupg_home" ]; then',
-        '  agent_conf="$gnupg_home/gpg-agent.conf"',
-        '  if [ ! -f "$agent_conf" ] || ! grep -q "^allow-loopback-pinentry" "$agent_conf" 2>/dev/null; then',
-        '    if ! grep -q "^no-allow-loopback-pinentry" "$agent_conf" 2>/dev/null; then',
-        '      printf "\\nallow-loopback-pinentry\\n" >> "$agent_conf" 2>/dev/null',
-        '      gpg-connect-agent reloadagent /bye >/dev/null 2>&1 || true',
-        '    fi',
-        '  fi',
-        'fi',
         'exec "$gpg_bin" --pinentry-mode loopback "$@"',
-        '',
-      }, '\n')
-      pcall(vim.fn.writefile, vim.split(wrapper_script, '\n', { plain = true }), gpg_wrapper_path)
-      pcall(vim.uv.fs_chmod, gpg_wrapper_path, tonumber('755', 8))
+      }
+      local existing_ok, existing_lines = pcall(vim.fn.readfile, gpg_wrapper_path)
+      if not existing_ok or not vim.deep_equal(existing_lines, wrapper_lines) then
+        pcall(vim.fn.writefile, wrapper_lines, gpg_wrapper_path)
+        pcall(vim.uv.fs_chmod, gpg_wrapper_path, tonumber('755', 8))
+      end
 
       local user_gpg_prog = nil
-      local resolved_gpg_prog = false
-      local function get_user_gpg_program()
-        if resolved_gpg_prog then
-          return user_gpg_prog
-        end
-        resolved_gpg_prog = true
-        if vim.system then
-          local ok_sys, res = pcall(function()
-            return vim.system({ 'git', 'config', '--get', 'gpg.program' }, { text = true }):wait(1000)
-          end)
-          if ok_sys and res and res.code == 0 and res.stdout then
+      if vim.system then
+        pcall(vim.system, { 'git', 'config', '--get', 'gpg.program' }, { text = true }, function(res)
+          if res and res.code == 0 and res.stdout then
             local val = vim.trim(res.stdout)
             if val ~= '' and val ~= gpg_wrapper_path then
               user_gpg_prog = val
             end
           end
-        end
-        return user_gpg_prog
+        end)
       end
 
       local function is_commit_or_rebase_editor_open()
@@ -575,9 +559,8 @@ return {
           -- Prevent gpg-agent / pinentry-curses from drawing onto Neovim's outer TTY
           self.env.GPG_TTY = ''
           self.env.PINENTRY_USER_DATA = 'USE_TTY=1'
-          local real_gpg = get_user_gpg_program()
-          if real_gpg then
-            self.env.NEOGIT_REAL_GPG = real_gpg
+          if user_gpg_prog then
+            self.env.NEOGIT_REAL_GPG = user_gpg_prog
           end
 
           if type(self.cmd) == 'table' and self.cmd[1] and (self.cmd[1] == 'git' or self.cmd[1]:match '/git$') then

@@ -44,7 +44,7 @@ api.nvim_create_autocmd({ 'FocusGained', 'TermLeave', 'BufEnter' }, {
   desc = 'Check for external file changes',
   group = api.nvim_create_augroup('UserAutoReload', { clear = true }),
   callback = function()
-    if vim.o.buftype ~= 'nofile' and vim.fn.mode() ~= 'c' then
+    if vim.bo.buftype == '' and vim.fn.mode() ~= 'c' then
       vim.cmd 'silent! checktime'
     end
   end,
@@ -164,7 +164,7 @@ api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
 
 -- FileType markdown setup
 api.nvim_create_autocmd('FileType', {
-  pattern = { 'markdown', '*.md', '*.markdown' },
+  pattern = 'markdown',
   group = augroups.user_markdown_folding,
   callback = function(args)
     if not api.nvim_buf_is_valid(args.buf) or bo[args.buf].filetype ~= 'markdown' then
@@ -176,7 +176,9 @@ api.nvim_create_autocmd('FileType', {
     opt_local.wrap = true -- Wrap long lines of text
     opt_local.linebreak = true -- Break lines at word boundaries instead of mid-character
     opt_local.conceallevel = 2 -- Conceal raw formatting syntax (for render-markdown.nvim)
-    opt_local.spell = true -- Guarantee spellchecking is enabled for notes
+    if vim.b[args.buf].spell_override == nil then
+      opt_local.spell = true -- Enable spellchecking for notes unless explicitly toggled off
+    end
 
     -- Visual line navigation limited strictly to markdown files
     vim.keymap.set({ 'n', 'x' }, 'j', "v:count == 0 ? 'gj' : 'j'", { expr = true, silent = true, buffer = args.buf })

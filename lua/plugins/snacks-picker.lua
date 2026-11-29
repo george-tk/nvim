@@ -61,7 +61,11 @@ return {
       end
     end
 
-    setup_picker_jump_protection()
+    vim.api.nvim_create_autocmd('User', {
+      pattern = 'VeryLazy',
+      once = true,
+      callback = setup_picker_jump_protection,
+    })
   end,
   opts = {
     picker = {
@@ -85,13 +89,10 @@ return {
         },
       },
       sources = {
-        files = { hidden = true, ignored = true },
-        grep = { hidden = true, ignored = true },
+        files = { hidden = true, ignored = false },
+        grep = { hidden = true, ignored = false },
       },
     },
-    explorer = { enabled = true },
-    dashboard = { enabled = true },
-    terminal = { enabled = true },
   },
   keys = {
     -- Find Files

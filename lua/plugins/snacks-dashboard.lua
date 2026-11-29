@@ -10,9 +10,15 @@ local function has_real_buffers()
   return false
 end
 
-local function list_recent_sessions(opts)
-  opts = opts or {}
+local cached_sessions, cached_sessions_at = nil, 0
+
+local function scan_recent_sessions()
   local uv = vim.uv or vim.loop
+  local now = uv.now()
+  if cached_sessions and (now - cached_sessions_at) < 1000 then
+    return cached_sessions
+  end
+
   local ok_pc, pc = pcall(require, 'persistence.config')
   local session_dir = (ok_pc and pc and pc.options and pc.options.dir) or (vim.fn.stdpath 'state' .. '/sessions/')
   if session_dir:sub(-1) ~= '/' then
@@ -31,7 +37,6 @@ local function list_recent_sessions(opts)
     return a.mtime > b.mtime
   end)
 
-  local config_dir = vim.fs.normalize(vim.fn.stdpath 'config')
   local seen = {}
   local result = {}
   for _, entry in ipairs(entries) do
@@ -43,10 +48,8 @@ local function list_recent_sessions(opts)
         dir = dir:gsub('^(%w)/', '%1:/')
       end
       dir = vim.fs.normalize(dir)
-      local excluded = opts.exclude_config and dir == config_dir
       if
-        not excluded
-        and not seen[dir]
+        not seen[dir]
         and not dir:find '/sqmeow/'
         and not dir:find '/db_ui/'
         and not dir:find 'nvim/assets'
@@ -54,21 +57,42 @@ local function list_recent_sessions(opts)
       then
         seen[dir] = true
         table.insert(result, { dir = dir, mtime = entry.mtime })
-        if opts.limit and #result >= opts.limit then
-          break
-        end
+      end
+    end
+  end
+  cached_sessions, cached_sessions_at = result, now
+  return result
+end
+
+local function list_recent_sessions(opts)
+  opts = opts or {}
+  local all = scan_recent_sessions()
+  local config_dir = opts.exclude_config and vim.fs.normalize(vim.fn.stdpath 'config') or nil
+  local result = {}
+  for _, entry in ipairs(all) do
+    if not (config_dir and entry.dir == config_dir) then
+      table.insert(result, entry)
+      if opts.limit and #result >= opts.limit then
+        break
       end
     end
   end
   return result
 end
 
-local function open_project_clean(dir, target_file)
+local function has_modified_buffers(msg, title)
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted and vim.bo[buf].modified then
-      vim.notify('Save or discard modified buffers before opening another project', vim.log.levels.WARN, { title = 'Project' })
-      return
+      vim.notify(msg, vim.log.levels.WARN, { title = title })
+      return true
     end
+  end
+  return false
+end
+
+local function open_project_clean(dir, target_file)
+  if has_modified_buffers('Save or discard modified buffers before opening another project', 'Project') then
+    return
   end
 
   if not dir and target_file then
@@ -224,7 +248,6 @@ local function pick_project_session()
   }
 end
 
-_G.OpenProjectClean = open_project_clean
 _G.PickProjectSession = pick_project_session
 
 -- Handle `nvim <dir>` like opening a project: cd into it, restore its persistence session
@@ -286,11 +309,8 @@ local function get_last_session_label()
 end
 
 local function restore_last_clean()
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted and vim.bo[buf].modified then
-      vim.notify('Save or discard modified buffers before restoring session', vim.log.levels.WARN, { title = 'Session' })
-      return
-    end
+  if has_modified_buffers('Save or discard modified buffers before restoring session', 'Session') then
+    return
   end
 
   local ok, p = pcall(require, 'persistence')
@@ -361,13 +381,6 @@ return {
 =.   =-   -==****#%@@+===::========
 =         *%%%@@%#%*=====*=========
 ===================================]],
-        -- stylua: ignore
-        -- keys = {
-        --   { icon = '󰱼 ', key = 'f', desc = 'File', action = function() Snacks.picker.files() end },
-        --   { icon = '󰺮 ', key = 'w', desc = 'Word', action = function() Snacks.picker.grep_word() end },
-        --   { icon = ' ', key = 'r', desc = 'Restore', action = function() require('persistence').load { last = true } end },
-        --   { icon = '󰦖 ', key = 'l', desc = 'Load', action = function() require('persistence').select() end },
-        -- },
         keys = {},
       },
       sections = {

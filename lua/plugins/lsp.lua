@@ -19,7 +19,7 @@ return {
     'neovim/nvim-lspconfig',
     event = { 'BufReadPre', 'BufNewFile', 'VeryLazy' }, -- start when editing files or after dashboard
     dependencies = {
-      { 'mason-org/mason.nvim', cmd = 'Mason', opts = {} },
+      { 'mason-org/mason.nvim', opts = {} },
       'mason-org/mason-lspconfig.nvim',
       'WhoIsSethDaniel/mason-tool-installer.nvim',
 
@@ -200,16 +200,11 @@ return {
             Snacks.picker.lsp_type_definitions()
           end, 'Type Definition')
           map('K', vim.lsp.buf.hover, 'Hover Documentation')
-          map('<C-k>', vim.lsp.buf.signature_help, 'Signature Help', 'i')
 
           map('<leader>cr', vim.lsp.buf.rename, 'Rename Symbol')
           map('<F2>', vim.lsp.buf.rename, 'Rename Symbol')
           map('<leader>ca', vim.lsp.buf.code_action, 'Code Action', { 'n', 'v' })
           map('<M-.>', vim.lsp.buf.code_action, 'Code Action', { 'n', 'v' })
-          map('<leader>cd', vim.diagnostic.open_float, 'Line Diagnostics')
-          map('<leader>cD', function()
-            Snacks.picker.diagnostics()
-          end, 'Workspace Diagnostics')
           map('<leader>cR', function()
             Snacks.picker.lsp_references()
           end, 'References')
@@ -219,21 +214,6 @@ return {
           map('<leader>ci', function()
             Snacks.picker.lsp_implementations()
           end, 'Implementations')
-          map('gl', vim.diagnostic.open_float, 'Line Diagnostics')
-          map('[d', function()
-            vim.diagnostic.jump { count = -1, float = true }
-          end, 'Previous Diagnostic')
-          map(']d', function()
-            vim.diagnostic.jump { count = 1, float = true }
-          end, 'Next Diagnostic')
-          map('<leader>cf', function()
-            local ok_c, conform = pcall(require, 'conform')
-            if ok_c then
-              conform.format { async = true, lsp_format = 'fallback' }
-            else
-              vim.lsp.buf.format { async = true }
-            end
-          end, 'Format Buffer')
 
           -- Document highlight (CursorHold only, not in Insert)
           if client.server_capabilities.documentHighlightProvider and small_file(bufnr) then
@@ -265,7 +245,7 @@ return {
       -----------------------------------------------------------------------
       local servers = {
         bashls = {
-          root_dir = root_with({ '.git' }, vim.uv.cwd()),
+          root_dir = root_with { '.git' },
           settings = {
             bashIde = {
               globPattern = '*@(.sh|.inc|.bash|.command)',
@@ -274,7 +254,7 @@ return {
         },
 
         jsonls = {
-          root_dir = root_with({ 'package.json', 'tsconfig.json', '.git' }, vim.uv.cwd()),
+          root_dir = root_with { 'package.json', 'tsconfig.json', '.git' },
           settings = {
             json = {
               validate = { enable = true },
@@ -284,7 +264,7 @@ return {
         },
 
         docker_language_server = {
-          root_dir = root_with({
+          root_dir = root_with {
             'Dockerfile',
             'docker-compose.yaml',
             'docker-compose.yml',
@@ -292,15 +272,15 @@ return {
             'compose.yml',
             'docker-bake.hcl',
             '.git',
-          }, vim.uv.cwd()),
+          },
         },
 
         marksman = {
-          root_dir = root_with({ '.marksman.toml', '.git' }, vim.uv.cwd()),
+          root_dir = root_with { '.marksman.toml', '.git' },
         },
 
         lua_ls = {
-          root_dir = root_with({ '.luarc.json', '.luarc.jsonc', '.git' }, vim.uv.cwd()),
+          root_dir = root_with { '.luarc.json', '.luarc.jsonc', '.git' },
           settings = {
             Lua = {
               completion = { callSnippet = 'Replace' },
@@ -317,7 +297,7 @@ return {
         },
 
         pyright = {
-          root_dir = root_with({ 'pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt', 'Pipfile', 'pyrightconfig.json', '.git' }, vim.uv.cwd()),
+          root_dir = root_with { 'pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt', 'Pipfile', 'pyrightconfig.json', '.git' },
           settings = {
             python = {
               analysis = {
@@ -330,41 +310,22 @@ return {
         },
 
         ruff = {
-          root_dir = root_with({ 'pyproject.toml', 'ruff.toml', '.ruff.toml', 'setup.py', 'requirements.txt', '.git' }, vim.uv.cwd()),
+          root_dir = root_with { 'pyproject.toml', 'ruff.toml', '.ruff.toml', 'setup.py', 'requirements.txt', '.git' },
         },
 
         postgres_lsp = {
-          root_dir = root_with({ 'postgres-language-server.jsonc', 'postgres-language-server.json', '.git' }, vim.uv.cwd()),
+          root_dir = root_with { 'postgres-language-server.jsonc', 'postgres-language-server.json', '.git' },
         },
-
-        -- Uncomment to enable TypeScript/JavaScript (tsserver via ts_ls)
-        -- ts_ls = {
-        --   root_dir = root_with({ 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' }, vim.uv.cwd()),
-        --   single_file_support = false,
-        --   settings = {
-        --     completions = { completeFunctionCalls = true }, -- call-site param snippets
-        --   },
-        --   -- Avoid conflicts with formatters (prettier/conform/biome/etc.)
-        --   on_attach = function(client, bufnr)
-        --     client.server_capabilities.documentFormattingProvider = false
-        --     on_attach(client, bufnr)
-        --   end,
-        -- },
       }
 
       -----------------------------------------------------------------------
       -- Ensure tools via Mason (automatically installed on startup)
       -----------------------------------------------------------------------
-      require('mason').setup()
-
       local ensure = vim.tbl_keys(servers)
       vim.list_extend(ensure, {
         'stylua', -- Lua Formatter
         'prettier', -- Markdown, JSON, YAML, HTML, CSS Formatter
         'sql-formatter', -- SQL Formatter
-        'bash-language-server', -- Bash LSP (bashls)
-        'json-lsp', -- JSON LSP (jsonls)
-        'docker-language-server', -- Dockerfile / Compose / Bake LSP
         'hadolint', -- Dockerfile linter
         'docker-compose-linter', -- Compose linter (dclint)
         'markdownlint-cli2', -- Markdown linter
@@ -376,9 +337,8 @@ return {
       mti.setup {
         ensure_installed = ensure,
         auto_update = false,
-        run_on_start = true,
+        run_on_start = false,
       }
-      -- Trigger run_on_start explicitly in case LSP loaded on VeryLazy (after VimEnter)
       vim.schedule(function()
         mti.run_on_start()
       end)

@@ -2,10 +2,9 @@ return {
   'catppuccin/nvim',
   name = 'catppuccin',
   priority = 1000,
-  init = function()
+  config = function(_, opts)
+    require('catppuccin').setup(opts)
     vim.cmd.colorscheme 'catppuccin-mocha'
-    vim.cmd.hi 'Comment gui=none'
-    vim.cmd.hi 'Folded guibg=none'
   end,
   opts = {
     flavour = 'mocha',
@@ -18,12 +17,12 @@ return {
     auto_integrations = true,
     custom_highlights = function(colors)
       return {
+        Folded = { bg = 'NONE' },
         LineNr = { fg = colors.overlay2 },
         CursorLineNr = { fg = colors.text, bold = true },
         CursorLine = { bg = colors.surface0 },
         Visual = { bg = colors.surface0 },
         WinSeparator = { fg = colors.surface2 },
-        VertSplit = { fg = colors.surface2 },
         StatusLine = { bg = 'NONE', fg = colors.text },
         StatusLineNC = { bg = 'NONE', fg = colors.text },
         NormalNC = { bg = 'NONE' },

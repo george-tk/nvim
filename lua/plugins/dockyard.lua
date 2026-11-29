@@ -272,6 +272,13 @@ return {
         end
       end, { buffer = buf, silent = true, nowait = true, desc = 'Expand or Open Detail Panel' })
 
+      local COLLAPSE_VIEWS = {
+        containers = { state_mod = 'dockyard.ui.views.containers.state', parent_kind = 'compose_project', default_expanded = true },
+        compose = { state_mod = 'dockyard.ui.views.containers.state', parent_kind = 'compose_project', default_expanded = true },
+        images = { state_mod = 'dockyard.ui.views.images.state', parent_kind = 'image', default_expanded = false },
+        networks = { state_mod = 'dockyard.ui.views.networks.state', parent_kind = 'network', default_expanded = false },
+      }
+
       -- `h`: Collapse compose project / image / network (climbing to parent if on child container)
       vim.keymap.set('n', 'h', function()
         local line = vim.api.nvim_win_get_cursor(0)[1]
@@ -280,77 +287,32 @@ return {
           return
         end
 
-        if ui_state.current_view == 'containers' or ui_state.current_view == 'compose' then
-          local c_state = require 'dockyard.ui.views.containers.state'
-          local target_node = node
-          local target_line = line
+        local cfg = COLLAPSE_VIEWS[ui_state.current_view]
+        if cfg then
+          local v_state = require(cfg.state_mod)
+          local target_node, target_line = node, line
           if node.kind == 'container' then
             for l = line - 1, 1, -1 do
               local prev = ui_state.line_map and ui_state.line_map[l]
-              if prev and prev.kind == 'compose_project' then
-                target_node = prev
-                target_line = l
+              if prev and prev.kind == cfg.parent_kind then
+                target_node, target_line = prev, l
                 break
               end
             end
           end
-          if target_node and target_node.kind == 'compose_project' then
-            local is_exp = c_state.expanded[target_node.key]
+          if target_node and target_node.kind == cfg.parent_kind then
+            local is_exp = v_state.expanded[target_node.key]
             if is_exp == nil then
-              is_exp = true
+              is_exp = cfg.default_expanded
             end
             if is_exp then
-              c_state.expanded[target_node.key] = false
+              v_state.expanded[target_node.key] = false
               pcall(vim.api.nvim_win_set_cursor, 0, { target_line, 0 })
               if update_active_view then
                 update_active_view(nil)
               end
               return
             end
-          end
-        elseif ui_state.current_view == 'images' then
-          local i_state = require 'dockyard.ui.views.images.state'
-          local target_node = node
-          local target_line = line
-          if node.kind == 'container' then
-            for l = line - 1, 1, -1 do
-              local prev = ui_state.line_map and ui_state.line_map[l]
-              if prev and prev.kind == 'image' then
-                target_node = prev
-                target_line = l
-                break
-              end
-            end
-          end
-          if target_node and target_node.kind == 'image' and i_state.expanded[target_node.key] then
-            i_state.expanded[target_node.key] = false
-            pcall(vim.api.nvim_win_set_cursor, 0, { target_line, 0 })
-            if update_active_view then
-              update_active_view(nil)
-            end
-            return
-          end
-        elseif ui_state.current_view == 'networks' then
-          local n_state = require 'dockyard.ui.views.networks.state'
-          local target_node = node
-          local target_line = line
-          if node.kind == 'container' then
-            for l = line - 1, 1, -1 do
-              local prev = ui_state.line_map and ui_state.line_map[l]
-              if prev and prev.kind == 'network' then
-                target_node = prev
-                target_line = l
-                break
-              end
-            end
-          end
-          if target_node and target_node.kind == 'network' and n_state.expanded[target_node.key] then
-            n_state.expanded[target_node.key] = false
-            pcall(vim.api.nvim_win_set_cursor, 0, { target_line, 0 })
-            if update_active_view then
-              update_active_view(nil)
-            end
-            return
           end
         end
 
@@ -508,23 +470,32 @@ return {
     ---------------------------------------------------------------------------
     -- 2. Confine Popups (Detail Panel `p`, Hover Inspect `K`, Log Entry) to Right Panel Split
     ---------------------------------------------------------------------------
-    local popup_seq = 0
+    local popup_ns = vim.api.nvim_create_namespace 'dockyard.popup.docked'
     popup_mod.create = function(popts)
       popts = popts or {}
-      popup_seq = popup_seq + 1
 
       local state = {
-        id = popup_seq,
         title = popts.title or ' Detail ',
         footer = popts.footer,
         view = popts.view or 'default',
         buf = nil,
         win = nil,
         source_win = nil,
-        ns = vim.api.nvim_create_namespace('dockyard.popup.docked.' .. tostring(popup_seq)),
+        ns = popup_ns,
+        closed = false,
         on_resize = popts.on_resize,
         on_close = popts.on_close,
       }
+
+      local function fire_on_close()
+        if state.closed then
+          return
+        end
+        state.closed = true
+        if type(state.on_close) == 'function' then
+          state.on_close()
+        end
+      end
 
       local function is_open()
         return state.win ~= nil and vim.api.nvim_win_is_valid(state.win)
@@ -552,9 +523,7 @@ return {
           callback = function()
             state.buf = nil
             state.win = nil
-            if type(state.on_close) == 'function' then
-              state.on_close()
-            end
+            fire_on_close()
           end,
         })
 
@@ -569,9 +538,7 @@ return {
         if active_popup_close == close then
           active_popup_close = nil
         end
-        if type(state.on_close) == 'function' then
-          state.on_close()
-        end
+        fire_on_close()
         if state.source_win and vim.api.nvim_win_is_valid(state.source_win) then
           pcall(vim.api.nvim_set_current_win, state.source_win)
         elseif ui_state.win_id and vim.api.nvim_win_is_valid(ui_state.win_id) then
@@ -590,6 +557,7 @@ return {
 
       local function open(open_opts)
         open_opts = open_opts or {}
+        state.closed = false
         local source_win = vim.api.nvim_get_current_win()
         if not is_open() then
           state.source_win = source_win
@@ -944,7 +912,7 @@ return {
         return
       end
       shell = shell or 'sh'
-      local cmd = string.format('docker exec -it %s %s', container_id, shell)
+      local cmd = { 'docker', 'exec', '-it', container_id, shell }
 
       local ed = (_G.RightPanel and _G.RightPanel.get_editor_win and _G.RightPanel.get_editor_win()) or nil
       if ed and vim.api.nvim_win_is_valid(ed) then

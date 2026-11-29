@@ -32,17 +32,21 @@ return {
 
     local raw_ns = vim.api.nvim_create_namespace 'UserCsvRawRainbow'
 
-    local function paint_raw_rainbow(buf)
-      if not (buf and vim.api.nvim_buf_is_valid(buf)) then
-        return
-      end
-      vim.api.nvim_buf_clear_namespace(buf, raw_ns, 0, -1)
-      if csvview.is_enabled(buf) then
-        return
-      end
-      local delim = vim.bo[buf].filetype == 'tsv' and '\t' or ','
-      local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-      for lnum, line in ipairs(lines) do
+    -- Paint rainbow columns lazily on visible lines only when CsvView is disabled (raw mode)
+    vim.api.nvim_set_decoration_provider(raw_ns, {
+      on_win = function(_, _, buf)
+        if not (buf and vim.api.nvim_buf_is_valid(buf)) then
+          return false
+        end
+        local ft = vim.bo[buf].filetype
+        return (ft == 'csv' or ft == 'tsv') and not csvview.is_enabled(buf)
+      end,
+      on_line = function(_, _, buf, row)
+        local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+        if not line or line == '' then
+          return
+        end
+        local delim = vim.bo[buf].filetype == 'tsv' and '\t' or ','
         local col_idx = 0
         local start_col = 0
         local in_quote = false
@@ -58,9 +62,10 @@ return {
             end
           elseif ch == delim and not in_quote then
             if i - 1 > start_col then
-              vim.api.nvim_buf_set_extmark(buf, raw_ns, lnum - 1, start_col, {
+              vim.api.nvim_buf_set_extmark(buf, raw_ns, row, start_col, {
                 end_col = i - 1,
                 hl_group = 'CsvViewCol' .. (col_idx % 9),
+                ephemeral = true,
               })
             end
             col_idx = col_idx + 1
@@ -69,31 +74,14 @@ return {
           i = i + 1
         end
         if len > start_col then
-          vim.api.nvim_buf_set_extmark(buf, raw_ns, lnum - 1, start_col, {
+          vim.api.nvim_buf_set_extmark(buf, raw_ns, row, start_col, {
             end_col = len,
             hl_group = 'CsvViewCol' .. (col_idx % 9),
+            ephemeral = true,
           })
         end
-      end
-    end
-
-    -- Keep rainbow column highlights active whenever toggled to raw mode
-    local orig_enable = csvview.enable
-    csvview.enable = function(bufnr, enable_opts)
-      local res = orig_enable(bufnr, enable_opts)
-      local b = bufnr or vim.api.nvim_get_current_buf()
-      if vim.api.nvim_buf_is_valid(b) then
-        vim.api.nvim_buf_clear_namespace(b, raw_ns, 0, -1)
-      end
-      return res
-    end
-
-    local orig_disable = csvview.disable
-    csvview.disable = function(bufnr)
-      local res = orig_disable(bufnr)
-      paint_raw_rainbow(bufnr or vim.api.nvim_get_current_buf())
-      return res
-    end
+      end,
+    })
 
     local group = vim.api.nvim_create_augroup('UserCsvViewAuto', { clear = true })
     vim.api.nvim_create_autocmd('FileType', {
@@ -105,17 +93,6 @@ return {
         end
       end,
       desc = 'Enable CsvView automatically for CSV/TSV files',
-    })
-
-    vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI' }, {
-      group = group,
-      pattern = { '*.csv', '*.tsv' },
-      callback = function(ev)
-        if not csvview.is_enabled(ev.buf) then
-          paint_raw_rainbow(ev.buf)
-        end
-      end,
-      desc = 'Refresh rainbow highlights while editing raw CSV/TSV',
     })
 
     -- Enable immediately for the buffer that triggered lazy ft load

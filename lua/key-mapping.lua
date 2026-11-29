@@ -107,10 +107,19 @@ vim.keymap.set('n', '<S-Tab>', function()
 end, { desc = 'Previous Table Cell / Parameter' })
 
 -------------------------------------------------------------------------------
--- 3-Zone IDE Layout Engine Bridge
+-- 3-Zone IDE Layout Engine Bridge (lazy-loaded after UIEnter)
 -------------------------------------------------------------------------------
 
-local layout = require 'utils.layout'
+local function get_layout()
+  return require 'utils.layout'
+end
+
+vim.api.nvim_create_autocmd('UIEnter', {
+  once = true,
+  callback = function()
+    vim.schedule(get_layout)
+  end,
+})
 
 -------------------------------------------------------------------------------
 -- Smart Buffer Management & Layout Preservation
@@ -126,6 +135,7 @@ local function smart_close()
   end
 
   local cur_buf = vim.api.nvim_win_get_buf(cur_win)
+  local layout = get_layout()
   local info = layout.get_win_info(cur_win)
 
   -- 0. If inside any floating window: close cleanly (and unmount sqmeow popup state if floating SQL results)
@@ -276,26 +286,51 @@ local function smart_close()
         break
       end
     end
-    ring.on_buf_delete(cur_buf)
   end
 
   if next_target and vim.api.nvim_buf_is_valid(next_target) then
+    if vim.bo[cur_buf].modified then
+      local ok, snacks = pcall(require, 'snacks')
+      if ok and snacks.bufdelete then
+        snacks.bufdelete { buf = cur_buf }
+      else
+        pcall(vim.cmd, 'confirm bdelete ' .. cur_buf)
+      end
+      if vim.api.nvim_buf_is_valid(cur_buf) then
+        return
+      end
+    end
+    if ring_ok and ring then
+      ring.on_buf_delete(cur_buf)
+    end
     vim.wo[cur_win].winfixbuf = false
     pcall(vim.api.nvim_win_set_buf, cur_win, next_target)
-    local ok, snacks = pcall(require, 'snacks')
-    if ok and snacks.bufdelete then
-      snacks.bufdelete { buf = cur_buf }
-    else
-      pcall(vim.cmd, 'bdelete ' .. cur_buf)
+    if vim.api.nvim_buf_is_valid(cur_buf) then
+      local ok, snacks = pcall(require, 'snacks')
+      if ok and snacks.bufdelete then
+        snacks.bufdelete { buf = cur_buf }
+      else
+        pcall(vim.cmd, 'bdelete ' .. cur_buf)
+      end
     end
   else
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted and vim.bo[b].modified then
+        vim.notify('Save or discard modified buffers before closing the last buffer', vim.log.levels.WARN, { title = 'Close' })
+        return
+      end
+    end
+    if ring_ok and ring then
+      ring.on_buf_delete(cur_buf)
+    end
+
     local new_buf = vim.api.nvim_create_buf(true, false)
     vim.wo[cur_win].winfixbuf = false
     vim.api.nvim_win_set_buf(cur_win, new_buf)
 
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
       if b ~= new_buf and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
-        pcall(vim.api.nvim_buf_delete, b, { force = true })
+        pcall(vim.api.nvim_buf_delete, b, { force = false })
       end
     end
 
@@ -321,6 +356,7 @@ local function smart_close()
 end
 
 local function smart_bnext()
+  local layout = get_layout()
   local info = layout.get_win_info()
   if not info.is_editor then
     local ed = layout.get_editor_win()
@@ -337,6 +373,7 @@ local function smart_bnext()
 end
 
 local function smart_bprev()
+  local layout = get_layout()
   local info = layout.get_win_info()
   if not info.is_editor then
     local ed = layout.get_editor_win()
@@ -358,6 +395,7 @@ vim.keymap.set({ 'n', 't', 'i' }, '<C-q>', smart_close, { desc = 'Close Buffer /
 
 -- Smart slot navigation (<C-1> through <C-6>) across Editor, Terminal, and Sidebar
 local function smart_goto_slot(n)
+  local layout = get_layout()
   local cur_win = vim.api.nvim_get_current_win()
   local info = layout.get_win_info(cur_win)
 
@@ -450,7 +488,7 @@ vim.keymap.set('n', '<leader>Q', '<cmd>confirm qa<CR>', { desc = 'Quit Neovim' }
 vim.keymap.set('n', '<leader><Tab>', smart_bnext, { desc = 'Next Buffer' })
 vim.keymap.set('n', '<leader><S-Tab>', smart_bprev, { desc = 'Previous Buffer' })
 vim.keymap.set('n', '<leader>r', function()
-  local ed = layout.get_editor_win()
+  local ed = get_layout().get_editor_win()
   if ed and vim.api.nvim_win_is_valid(ed) then
     vim.api.nvim_set_current_win(ed)
     vim.wo[ed].winfixbuf = false
@@ -463,17 +501,19 @@ end, { desc = 'Alternate Buffer' })
 -------------------------------------------------------------------------------
 
 vim.keymap.set('n', '<leader>ws', function()
-  layout.editor_split 'horizontal'
+  get_layout().editor_split 'horizontal'
 end, { desc = 'Split Horizontally' })
 vim.keymap.set('n', '<leader>wv', function()
-  layout.editor_split 'vertical'
+  get_layout().editor_split 'vertical'
 end, { desc = 'Split Vertically' })
-vim.keymap.set('n', '<leader>we', layout.reset_window_layout, { desc = 'Balance Window Splits' })
+vim.keymap.set('n', '<leader>we', function()
+  get_layout().reset_window_layout()
+end, { desc = 'Balance Window Splits' })
 vim.keymap.set('n', '<leader>wq', function()
-  layout.smart_close_window(smart_close)
+  get_layout().smart_close_window(smart_close)
 end, { desc = 'Close Window Split' })
 vim.keymap.set('n', '<leader>wo', function()
-  local ed = layout.get_editor_win()
+  local ed = get_layout().get_editor_win()
   if ed and vim.api.nvim_win_is_valid(ed) then
     vim.api.nvim_set_current_win(ed)
     vim.cmd 'only'
@@ -495,6 +535,7 @@ vim.keymap.set('n', '<leader>h', function()
     end
   end
 
+  local layout = get_layout()
   layout.cleanup_panels_before_save()
   local real_bufs = layout.get_real_editor_bufs()
   if #real_bufs > 0 then
@@ -517,32 +558,42 @@ end, { desc = 'Dashboard' })
 -------------------------------------------------------------------------------
 
 -- <C-l>: Spatial navigation right / Right Panel Toggle
-vim.keymap.set({ 'n', 't', 'i' }, '<C-l>', layout.navigate_right, { desc = 'Right / Right Panel' })
+vim.keymap.set({ 'n', 't', 'i' }, '<C-l>', function()
+  get_layout().navigate_right()
+end, { desc = 'Right / Right Panel' })
 
 -- <C-h>: Spatial navigation left / Return from Right Panel
-vim.keymap.set({ 'n', 't', 'i' }, '<C-h>', layout.navigate_left, { desc = 'Left / Editor' })
+vim.keymap.set({ 'n', 't', 'i' }, '<C-h>', function()
+  get_layout().navigate_left()
+end, { desc = 'Left / Editor' })
 
 -- <C-k>: Spatial navigation up / Return from Bottom Panel
-vim.keymap.set({ 'n', 't', 'i' }, '<C-k>', layout.navigate_up, { desc = 'Up / Editor' })
+vim.keymap.set({ 'n', 't', 'i' }, '<C-k>', function()
+  get_layout().navigate_up()
+end, { desc = 'Up / Editor' })
 
 -- <C-j>: Spatial navigation down / Focus or Toggle Bottom Output
-vim.keymap.set({ 'n', 't', 'i' }, '<C-j>', layout.navigate_down, { desc = 'Down / Bottom Output' })
+vim.keymap.set({ 'n', 't', 'i' }, '<C-j>', function()
+  get_layout().navigate_down()
+end, { desc = 'Down / Bottom Output' })
 
 -------------------------------------------------------------------------------
 -- Window Resizing (<M-h/j/k/l> & <C-w>=)
 -------------------------------------------------------------------------------
 
-vim.keymap.set('n', '<C-w>=', layout.reset_window_layout, { desc = 'Reset Default Window Layout' })
+vim.keymap.set('n', '<C-w>=', function()
+  get_layout().reset_window_layout()
+end, { desc = 'Reset Default Window Layout' })
 
 vim.keymap.set({ 'n', 'i', 't' }, '<M-h>', function()
-  layout.resize_width(-3)
+  get_layout().resize_width(-3)
 end, { desc = 'Resize Width / Expand Explorer' })
 vim.keymap.set({ 'n', 'i', 't' }, '<M-l>', function()
-  layout.resize_width(3)
+  get_layout().resize_width(3)
 end, { desc = 'Resize Width / Shrink Explorer' })
 vim.keymap.set({ 'n', 'i', 't' }, '<M-k>', function()
-  layout.resize_height(2)
+  get_layout().resize_height(2)
 end, { desc = 'Expand Bottom Height +2' })
 vim.keymap.set({ 'n', 'i', 't' }, '<M-j>', function()
-  layout.resize_height(-2)
+  get_layout().resize_height(-2)
 end, { desc = 'Shrink Bottom Height -2' })

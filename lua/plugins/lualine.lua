@@ -1,6 +1,15 @@
 -- Toggle to show or hide the left-most mode pill (NORMAL / INSERT / VISUAL / etc.).
 -- Set to `true` to bring the mode pill back; mode colors are always shown on the active tab pill either way.
 local SHOW_MODE_SEGMENT = false
+local lualine_group = vim.api.nvim_create_augroup('UserLualineSync', { clear = true })
+
+local cached_ctp_ok, cached_ctp
+local function get_catppuccin_palette()
+  if cached_ctp_ok == nil then
+    cached_ctp_ok, cached_ctp = pcall(require, 'catppuccin.palettes')
+  end
+  return cached_ctp_ok, (cached_ctp_ok and cached_ctp.get_palette 'mocha' or {})
+end
 
 return {
   'nvim-lualine/lualine.nvim',
@@ -13,8 +22,7 @@ return {
   -- Initialize buffer-ring and terminal-tracker
   init = function()
     local function setup_dock_highlights()
-      local ok, ctp = pcall(require, 'catppuccin.palettes')
-      local C = ok and ctp.get_palette 'mocha' or {}
+      local _, C = get_catppuccin_palette()
       local blue = C.blue or '#89b4fa'
       local green = C.green or '#a6e3a1'
       local peach = C.peach or '#fab387'
@@ -52,8 +60,6 @@ return {
       vim.api.nvim_set_hl(0, 'LualinePillRunning', { bg = pill_bg, fg = green, bold = true })
       vim.api.nvim_set_hl(0, 'LualinePillMacro', { bg = pill_bg, fg = red, bold = true })
     end
-
-    local lualine_group = vim.api.nvim_create_augroup('UserLualineSync', { clear = true })
 
     setup_dock_highlights()
     vim.api.nvim_create_autocmd('ColorScheme', {
@@ -178,7 +184,7 @@ return {
       callback = function()
         local prev = last_main_zone
         local now_zone = get_focused_zone()
-        if now_zone ~= prev or now_zone == 'right' then
+        if now_zone ~= prev then
           local ok_l, lualine = pcall(require, 'lualine')
           if ok_l then
             lualine.refresh { place = { 'statusline' } }
@@ -187,9 +193,7 @@ return {
       end,
     })
 
-    local ok_ctp, ctp = pcall(require, 'catppuccin.palettes')
-    local C = ok_ctp and ctp.get_palette 'mocha' or {}
-    local red = C.red or '#f38ba9'
+    local ok_ctp, C = get_catppuccin_palette()
     local pill_bg = C.surface0 or '#313244'
 
     -- Pill statusline theme: mode-colored active pill with dark text, surface0 pill background for segments, transparent canvas
@@ -327,13 +331,11 @@ return {
           },
           {
             function()
-              return make_pill(require('utils.terminal-tracker').running_icons(), 'LualinePillRunning')
-            end,
-            cond = function()
               if vim.fn.reg_recording() ~= '' then
-                return false
+                return ''
               end
-              return require('utils.terminal-tracker').running_icons() ~= ''
+              local icons = require('utils.terminal-tracker').running_icons()
+              return icons ~= '' and make_pill(icons, 'LualinePillRunning') or ''
             end,
             padding = { left = 0, right = 1 },
           },

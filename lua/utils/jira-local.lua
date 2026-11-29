@@ -9,29 +9,59 @@ M.STATUSES = { 'To Do', 'In Progress', 'Blocked', 'Done' }
 M.PRIORITIES = { 'Medium', 'High', 'Highest', 'Low' }
 M.TYPES = { 'Task', 'Bug', 'Story' }
 
+local store_corrupt = false
+
 local function load_store()
   if vim.fn.filereadable(M.DATA_FILE) == 0 then
+    store_corrupt = false
     return { next_id = 1, tickets = {} }
   end
   local ok, lines = pcall(vim.fn.readfile, M.DATA_FILE)
-  if not ok or not lines or #lines == 0 then
+  local ok_json, data = false, nil
+  if ok and lines and #lines > 0 then
+    ok_json, data = pcall(vim.json.decode, table.concat(lines, '\n'))
+  end
+  if not ok or not lines or #lines == 0 or not ok_json or type(data) ~= 'table' then
+    if not store_corrupt then
+      store_corrupt = true
+      local backup = M.DATA_FILE .. '.corrupt.' .. tostring(os.time())
+      pcall(vim.uv.fs_copyfile, M.DATA_FILE, backup)
+      vim.notify(
+        'Corrupt local tickets file backed up to ' .. backup .. '; writes disabled until fixed.',
+        vim.log.levels.ERROR,
+        { title = 'Jira Local' }
+      )
+    end
     return { next_id = 1, tickets = {} }
   end
-  local ok_json, data = pcall(vim.json.decode, table.concat(lines, '\n'))
-  if not ok_json or type(data) ~= 'table' then
-    return { next_id = 1, tickets = {} }
-  end
+  store_corrupt = false
   data.next_id = tonumber(data.next_id) or 1
   data.tickets = type(data.tickets) == 'table' and data.tickets or {}
   return data
 end
 
 local function save_store(data)
+  if store_corrupt then
+    vim.notify('Refusing to overwrite corrupt local tickets file: ' .. M.DATA_FILE, vim.log.levels.ERROR, { title = 'Jira Local' })
+    return false
+  end
   local dir = vim.fn.fnamemodify(M.DATA_FILE, ':h')
   if vim.fn.isdirectory(dir) == 0 then
     vim.fn.mkdir(dir, 'p')
   end
-  vim.fn.writefile({ vim.json.encode(data) }, M.DATA_FILE)
+  local tmp = M.DATA_FILE .. '.tmp.' .. tostring(vim.fn.getpid())
+  local ok_w, err_w = pcall(vim.fn.writefile, { vim.json.encode(data) }, tmp)
+  if not ok_w then
+    vim.notify('Failed to write local tickets temp file: ' .. tostring(err_w), vim.log.levels.ERROR, { title = 'Jira Local' })
+    return false
+  end
+  local ok_r, err_r = vim.uv.fs_rename(tmp, M.DATA_FILE)
+  if not ok_r then
+    pcall(vim.uv.fs_unlink, tmp)
+    vim.notify('Failed to save local tickets: ' .. tostring(err_r), vim.log.levels.ERROR, { title = 'Jira Local' })
+    return false
+  end
+  return true
 end
 
 function M.is_local_key(key)

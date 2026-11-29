@@ -1,5 +1,6 @@
 return {
   'george-tk/todo-picker',
+  cmd = { 'TodoList', 'TodoBoard', 'TodoNew', 'TodoLinkNew', 'TodoLink', 'TodoJump', 'TodoLog' },
   dependencies = {
     'folke/snacks.nvim',
   },

@@ -1,4 +1,6 @@
-local db = require 'utils.database'
+local function get_db()
+  return require 'utils.database'
+end
 
 return {
 
@@ -35,10 +37,6 @@ return {
               if vim.api.nvim_win_is_valid(win) then
                 vim.wo[win].spell = false
               end
-            end
-            local cur_win = vim.api.nvim_get_current_win()
-            if vim.api.nvim_win_is_valid(cur_win) and vim.api.nvim_win_get_buf(cur_win) == buf then
-              vim.wo[cur_win].spell = false
             end
           end
         end,
@@ -79,13 +77,13 @@ return {
           if not vim.b[buf].sql_exec_keymaps_bound then
             vim.b[buf].sql_exec_keymaps_bound = true
             vim.keymap.set('n', '<CR>', function()
-              db.run_query(false)
+              get_db().run_query(false)
             end, { buffer = buf, nowait = true, silent = true, desc = 'sqmeow: Run the statement under the cursor' })
             vim.keymap.set('x', '<CR>', function()
-              db.run_query(false)
+              get_db().run_query(false)
             end, { buffer = buf, nowait = true, silent = true, desc = 'sqmeow: Run the selection' })
             vim.keymap.set('n', '<leader>br', function()
-              db.run_query(true)
+              get_db().run_query(true)
             end, { buffer = buf, nowait = true, silent = true, desc = 'Run Whole Buffer' })
             vim.keymap.set('n', '<C-c>', function()
               pcall(function()
@@ -106,6 +104,7 @@ return {
             end
           end
 
+          local db = get_db()
           local db_url, db_name = db.get_active_db(buf)
 
           if db_name then
@@ -155,8 +154,11 @@ return {
 
           vim.b[buf].panel_zone = 'right'
           vim.b[buf].panel_type = 'dbui'
-          db.setup_drawer_helpers()
-          vim.keymap.set('n', 'l', '<CR>', { buffer = args.buf, remap = true, silent = true, desc = 'Open / Expand Node' })
+          get_db().setup_drawer_helpers()
+          if vim.b[buf].sqmeow_drawer_keymaps_bound then
+            return
+          end
+          vim.b[buf].sqmeow_drawer_keymaps_bound = true
           vim.keymap.set('n', 'h', function()
             local ok_dr, drawer = pcall(require, 'sqmeow.ui.drawer')
             local node = ok_dr and drawer and drawer.current_node and drawer.current_node() or nil
@@ -172,34 +174,36 @@ return {
                   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<CR>', true, false, true), 'n', false)
                 end
               else
-                db.disconnect_connection(node.conn_id)
+                get_db().disconnect_connection(node.conn_id)
               end
               return
             end
 
             local cur_line = vim.api.nvim_get_current_line()
             if cur_line:match '^%s+' then
-              vim.cmd 'normal! ^'
-              local col = vim.fn.col '.'
-              while vim.fn.line '.' > 1 and vim.fn.col '.' >= col do
-                vim.cmd 'normal! k'
+              local cur_indent = vim.fn.indent '.'
+              while vim.fn.line '.' > 1 do
+                vim.cmd 'normal! k^'
+                if vim.fn.indent '.' < cur_indent then
+                  break
+                end
               end
             else
               vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<CR>', true, false, true), 'n', false)
             end
-          end, { buffer = args.buf, silent = true, desc = 'Collapse / Parent / Disconnect' })
+          end, { buffer = buf, silent = true, desc = 'Collapse / Parent / Disconnect' })
           vim.keymap.set('n', '<C-j>', function()
             _G.BottomPanel.toggle_active()
-          end, { buffer = args.buf, silent = true, desc = 'Bottom Output' })
+          end, { buffer = buf, silent = true, desc = 'Bottom Output' })
           vim.keymap.set('n', 'D', function()
             local ok_dr, drawer = pcall(require, 'sqmeow.ui.drawer')
             local node = ok_dr and drawer and drawer.current_node and drawer.current_node() or nil
             if node and node.conn_id then
-              db.disconnect_connection(node.conn_id)
+              get_db().disconnect_connection(node.conn_id)
             else
-              db.disconnect_connection()
+              get_db().disconnect_connection()
             end
-          end, { buffer = args.buf, silent = true, desc = 'Disconnect Database (keep saved)' })
+          end, { buffer = buf, silent = true, desc = 'Disconnect Database (keep saved)' })
           vim.keymap.set('n', 'q', function()
             if _G.RightPanel then
               _G.RightPanel.close_all()
@@ -208,7 +212,7 @@ return {
                 require('sqmeow.api.view').close_drawer()
               end)
             end
-          end, { buffer = args.buf, silent = true, desc = 'Close Database Drawer' })
+          end, { buffer = buf, silent = true, desc = 'Close Database Drawer' })
         end,
       })
 
@@ -230,18 +234,17 @@ return {
           vim.b[args.buf].panel_zone = 'bottom'
           vim.b[args.buf].panel_type = 'dbout'
           vim.bo[args.buf].buflisted = false
-          if _G.BottomPanel then
-            _G.BottomPanel.last_dbout_buf = args.buf
-            _G.BottomPanel.dbout_open = true
-            _G.BottomPanel.active_mode = 'dbout'
+          if vim.b[args.buf].sqmeow_result_keymaps_bound then
+            return
           end
+          vim.b[args.buf].sqmeow_result_keymaps_bound = true
 
           -- First/Last column navigation (next/prev column are built-in upstream on <Tab>/<S-Tab> and ]c/[c)
           vim.keymap.set('n', 'g0', function()
-            db.first_result_column()
+            get_db().first_result_column()
           end, { buffer = args.buf, silent = true, desc = 'First Column' })
           vim.keymap.set('n', 'g$', function()
-            db.last_result_column()
+            get_db().last_result_column()
           end, { buffer = args.buf, silent = true, desc = 'Last Column' })
           vim.keymap.set('n', 'gi', function()
             require('utils.sql-cell-inspector').inspect_current_cell()
@@ -271,7 +274,7 @@ return {
       })
     end,
     config = function(_, opts)
-      db.setup_drawer_helpers()
+      get_db().setup_drawer_helpers()
       require('sqmeow').setup(opts)
     end,
     opts = {
@@ -296,6 +299,7 @@ return {
       {
         '<leader>bb',
         function()
+          local db = get_db()
           if _G.RightPanel then
             _G.RightPanel.open_dbui()
           else
@@ -329,14 +333,14 @@ return {
       {
         '<leader>bn',
         function()
-          db.open_query_scratchpad()
+          get_db().open_query_scratchpad()
         end,
         desc = 'New Query Scratchpad',
       },
       {
         '<leader>bs',
         function()
-          db.select_connection()
+          get_db().select_connection()
         end,
         desc = 'Switch / Bind Database',
       },
@@ -365,21 +369,21 @@ return {
       {
         '<leader>br',
         function()
-          db.run_query(true)
+          get_db().run_query(true)
         end,
         desc = 'Run Whole Buffer',
       },
       {
         '<leader>bw',
         function()
-          db.save_query()
+          get_db().save_query()
         end,
         desc = 'Save Query',
       },
       {
         '<leader>bl',
         function()
-          db.select_saved_query()
+          get_db().select_saved_query()
         end,
         desc = 'Load Saved Query',
       },
@@ -409,21 +413,21 @@ return {
       {
         '<leader>bd',
         function()
-          db.disconnect_connection()
+          get_db().disconnect_connection()
         end,
         desc = 'Disconnect Database',
       },
       {
         '<leader>bA',
         function()
-          db.add_connection()
+          get_db().add_connection()
         end,
         desc = 'Add Database',
       },
       {
         '<leader>bD',
         function()
-          db.delete_connection()
+          get_db().delete_connection()
         end,
         desc = 'Delete Database',
       },

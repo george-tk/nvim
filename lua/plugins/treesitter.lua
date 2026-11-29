@@ -7,8 +7,8 @@ return {
       local ts = require 'nvim-treesitter'
       ts.setup()
 
-      -- Ensure core parsers are installed
-      ts.install {
+      -- Install only missing core parsers (avoid work on every startup)
+      local wanted = {
         'bash',
         'c',
         'diff',
@@ -26,6 +26,21 @@ return {
         'yaml',
         'dockerfile',
       }
+      local ok_cfg, ts_cfg = pcall(require, 'nvim-treesitter.config')
+      if ok_cfg and ts_cfg.get_installed then
+        local installed = {}
+        for _, lang in ipairs(ts_cfg.get_installed()) do
+          installed[lang] = true
+        end
+        local missing = vim.tbl_filter(function(lang)
+          return not installed[lang]
+        end, wanted)
+        if #missing > 0 then
+          ts.install(missing)
+        end
+      else
+        ts.install(wanted)
+      end
 
       -- Enable Treesitter highlighting and indenting natively in Neovim 0.12+ (with large-file & special-buffer guard)
       vim.api.nvim_create_autocmd('FileType', {
@@ -37,10 +52,6 @@ return {
           end
           local ft = vim.bo[buf].filetype
           local bt = vim.bo[buf].buftype
-          if ft == 'yaml.docker-compose' then
-            pcall(vim.treesitter.start, buf, 'yaml')
-            return
-          end
           if ft == 'bigfile' or ft == 'sqmeow-result' or ft == 'sqmeow-drawer' or ft == 'sqmeow-erd' or ft == 'dbout' or ft == 'dbui' or ft:match '^snacks' then
             return
           end
@@ -61,8 +72,10 @@ return {
               return
             end
           end
-          pcall(vim.treesitter.start, buf)
-          vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+          local lang = ft == 'yaml.docker-compose' and 'yaml' or nil
+          if pcall(vim.treesitter.start, buf, lang) then
+            vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+          end
         end,
       })
     end,
@@ -70,12 +83,11 @@ return {
 
   {
     'nvim-treesitter/nvim-treesitter-textobjects',
-    lazy = false,
+    event = { 'BufReadPost', 'BufNewFile' },
     dependencies = { 'nvim-treesitter/nvim-treesitter' },
     config = function()
       require('nvim-treesitter-textobjects').setup {
         move = {
-          enable = true,
           set_jumps = true,
         },
       }

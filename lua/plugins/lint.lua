@@ -18,10 +18,12 @@ return {
       '-',
     }
 
-    lint.linters.dclint.args = { '--no-color' }
+    if lint.linters.dclint then
+      lint.linters.dclint.args = { '--no-color' }
+    end
 
     local group = vim.api.nvim_create_augroup('UserLint', { clear = true })
-    vim.api.nvim_create_autocmd({ 'BufReadPost', 'BufWritePost', 'InsertLeave' }, {
+    vim.api.nvim_create_autocmd({ 'BufReadPost', 'BufWritePost' }, {
       group = group,
       callback = function(args)
         if vim.bo[args.buf].buftype ~= '' then
