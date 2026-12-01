@@ -8,7 +8,7 @@ This document serves as the single source of truth for managing our integration 
 
 - **Upstream Repository**: [https://github.com/2giosangmitom/sqmeow.nvim.git](https://github.com/2giosangmitom/sqmeow.nvim.git)
 - **Local Clone Location**: `/home/georgek/.local/share/nvim/lazy/sqmeow.nvim`
-- **Baseline Commit Pinned**: `fd28aa6` (`v3.3.0+` master; latest prebuilt binary `v3.3.0`)
+- **Baseline Commit Pinned**: `7c5a9a6` (`v3.3.0+` master; includes PR #146 `96db311`; latest prebuilt binary `v3.3.0`)
 
 ### How New Sessions Must Audit Upstream
 When starting a new session to inspect updates, run:
@@ -17,10 +17,10 @@ When starting a new session to inspect updates, run:
 git -C ~/.local/share/nvim/lazy/sqmeow.nvim fetch origin --tags
 
 # Check commits introduced since our baseline
-git -C ~/.local/share/nvim/lazy/sqmeow.nvim log fd28aa6..origin/master --oneline
+git -C ~/.local/share/nvim/lazy/sqmeow.nvim log 7c5a9a6..origin/master --oneline
 
 # Inspect diffs across specific modules (api, drawer, result, table, view)
-git -C ~/.local/share/nvim/lazy/sqmeow.nvim diff fd28aa6..origin/master -- lua/sqmeow/api/ lua/sqmeow/ui/drawer.lua lua/sqmeow/ui/result.lua lua/sqmeow/ui/table.lua
+git -C ~/.local/share/nvim/lazy/sqmeow.nvim diff 7c5a9a6..origin/master -- lua/sqmeow/api/ lua/sqmeow/ui/drawer.lua lua/sqmeow/ui/result.lua lua/sqmeow/ui/table.lua
 ```
 
 ---
@@ -61,6 +61,7 @@ flowchart TD
         AE["v3.3: Multi-Statement Start on First Row-Returning Result (PR #128 / f68e911)"]
         AF["v3.3: Auto-Disconnect on Lost Server Connections (a719760 / 9c7aa00 / 9f4b3ae)"]
         AG["v3.3: Schema Reader, Mermaid Export & Interactive Tab ER Diagrams (PR #125 / PR #135 / 31af47d / c92ea46)"]
+        AH["v3.3+: Drawer Disconnect Action & D Keymap (PR #146 / 96db311)"]
     end
 
     subgraph User Config Integrations [Retain in ~/.config/nvim]
@@ -116,6 +117,7 @@ flowchart TD
 | **35. Read-Only Cell Inspector (`gi` in `sqmeow-result`)** | [`lua/utils/sql-cell-inspector.lua`](file:///home/georgek/.config/nvim/lua/utils/sql-cell-inspector.lua) | Row details (`K`) shows multiline text inline, but large `JSONB`, `XML`, or long multiline payloads benefit from a dedicated read-only scratch buffer with syntax highlighting, pretty-printing, folding, and formatted/minified yank. | **ISSUE FILED UPSTREAM ([Issue #137](https://github.com/2giosangmitom/sqmeow.nvim/issues/137))**. Retire local module once upstream ships a native syntax-highlighted, foldable cell inspector. |
 | **36. Visual PostgreSQL Execution Plan Viewer (`<leader>be`)** | [`lua/utils/sql-explain.lua`](file:///home/georgek/.config/nvim/lua/utils/sql-explain.lua) | No built-in visual query plan tree with exclusive cost % bars, buffer stats, `[FULL SCAN]` / `[EST MISMATCH]` warnings, and silent RPC execution (`rows` without opening `sqmeow-result` or polluting history). | **ISSUE FILED UPSTREAM ([Issue #138](https://github.com/2giosangmitom/sqmeow.nvim/issues/138))**. Retire local module once upstream ships a native visual `EXPLAIN` viewer. |
 | **37. Fuzzy DB Object Picker (`<leader>bf`) & Schema-Aware SQL Templates (`<leader>bt`)** | [`lua/utils/sql-objects.lua`](file:///home/georgek/.config/nvim/lua/utils/sql-objects.lua) | Searching tables/columns across a schema and scaffolding FK-aware `SELECT`/`JOIN`/`INSERT -- @param`/`UPDATE`/`DELETE` queries from `api.view.schema()` metadata. | **ISSUE FILED UPSTREAM ([Issue #139](https://github.com/2giosangmitom/sqmeow.nvim/issues/139))**. Retire local module once upstream ships native `:Sqmeow find` & `:Sqmeow template` APIs. |
+| **38. Drawer Disconnect Action & `D` Keymap** | Upstream native `drawer.actions.disconnect` (`D` in drawer) | Disconnecting a connection or cluster child DB without deleting its saved entry previously required a custom `M.disconnect_connection` helper and `D` keymap override. | **RESOLVED & MERGED UPSTREAM ([PR #146](https://github.com/2giosangmitom/sqmeow.nvim/pull/146), Commit `96db311`)**. Retired `M.disconnect_connection` from `lua/utils/database.lua` and custom `D` keymap from `lua/plugins/database.lua`; `h` delegates to `drawer.actions.disconnect()`, with a light state/lualine sync hook in `setup_drawer_helpers()`. |
 
 
 

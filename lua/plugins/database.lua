@@ -173,8 +173,8 @@ return {
                 else
                   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<CR>', true, false, true), 'n', false)
                 end
-              else
-                get_db().disconnect_connection(node.conn_id)
+              elseif drawer.actions and drawer.actions.disconnect then
+                drawer.actions.disconnect()
               end
               return
             end
@@ -195,15 +195,6 @@ return {
           vim.keymap.set('n', '<C-j>', function()
             _G.BottomPanel.toggle_active()
           end, { buffer = buf, silent = true, desc = 'Bottom Output' })
-          vim.keymap.set('n', 'D', function()
-            local ok_dr, drawer = pcall(require, 'sqmeow.ui.drawer')
-            local node = ok_dr and drawer and drawer.current_node and drawer.current_node() or nil
-            if node and node.conn_id then
-              get_db().disconnect_connection(node.conn_id)
-            else
-              get_db().disconnect_connection()
-            end
-          end, { buffer = buf, silent = true, desc = 'Disconnect Database (keep saved)' })
           vim.keymap.set('n', 'q', function()
             if _G.RightPanel then
               _G.RightPanel.close_all()

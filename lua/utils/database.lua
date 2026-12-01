@@ -703,6 +703,29 @@ function M.setup_drawer_helpers()
     end
   end
 
+  -- 2b. Hook drawer.actions.disconnect to sync local state and lualine
+  if not M._drawer_disconnect_hooked and drawer.actions.disconnect then
+    M._drawer_disconnect_hooked = true
+    local orig_disconnect = drawer.actions.disconnect
+    drawer.actions.disconnect = function(...)
+      local res = orig_disconnect(...)
+      local ok_st, state = pcall(require, 'sqmeow.core.state')
+      local cur = ok_st and state.current and state.connections[state.current]
+      if cur then
+        M.current_db_name = cur.name
+        M.current_db = M.get_connection_url(cur.name) or cur.url
+      else
+        M.current_db = nil
+        M.current_db_name = nil
+      end
+      local ok_lualine, lualine = pcall(require, 'lualine')
+      if ok_lualine and lualine.refresh then
+        lualine.refresh()
+      end
+      return res
+    end
+  end
+
   -- 3. Route sqmeow editor actions (<CR>, visual <CR>, <leader>E) through M.run_query
   -- so buffer-local connections are auto-opened and BottomPanel is coordinated
   local ok_ed, editor = pcall(require, 'sqmeow.ui.editor')
@@ -1280,107 +1303,6 @@ function M.add_connection(callback)
         callback(url, name)
       end
     end)
-  end)
-end
-
-function M.disconnect_connection(target_conn_id)
-  local conn_api = sqmeow 'api.connection'
-  local state = sqmeow 'core.state'
-  if not (conn_api and conn_api.disconnect and state and state.connections) then
-    vim.notify('sqmeow is not loaded or has no active connections', vim.log.levels.INFO, { title = 'Database' })
-    return
-  end
-
-  local function refresh_ui()
-    vim.schedule(function()
-      local ok_dr, drawer = pcall(require, 'sqmeow.ui.drawer')
-      if ok_dr and drawer and drawer.is_open and drawer.is_open() and drawer.render then
-        pcall(drawer.render)
-      end
-      local ok_ll, lualine = pcall(require, 'lualine')
-      if ok_ll and lualine and lualine.refresh then
-        lualine.refresh()
-      end
-    end)
-  end
-
-  local function do_disconnect(id, name)
-    pcall(conn_api.disconnect, id)
-    if name and M.current_db_name and (M.current_db_name == name or M.current_db_name:sub(1, #name + 1) == name .. '/') then
-      M.current_db = nil
-      M.current_db_name = nil
-    end
-    refresh_ui()
-    vim.notify('Disconnected: ' .. (name or tostring(id)), vim.log.levels.INFO, { title = 'Database' })
-  end
-
-  if target_conn_id then
-    local conn = state.connections[target_conn_id]
-    if not conn then
-      vim.notify('Connection is already disconnected', vim.log.levels.INFO, { title = 'Database' })
-      return
-    end
-    do_disconnect(target_conn_id, conn.name)
-    return
-  end
-
-  local active = {}
-  for id, conn in pairs(state.connections) do
-    if conn and conn.state ~= 'closed' then
-      table.insert(active, { id = id, name = conn.name or tostring(id), parent = conn.parent })
-    end
-  end
-
-  if #active == 0 then
-    vim.notify('No active database connections to disconnect', vim.log.levels.INFO, { title = 'Database' })
-    return
-  end
-
-  table.sort(active, function(a, b)
-    if (a.parent == nil) ~= (b.parent == nil) then
-      return a.parent == nil
-    end
-    return a.name < b.name
-  end)
-
-  if #active == 1 then
-    do_disconnect(active[1].id, active[1].name)
-    return
-  end
-
-  local items = {
-    { text = 'Disconnect ALL active connections (' .. #active .. ')', all = true },
-  }
-  for _, c in ipairs(active) do
-    table.insert(items, {
-      text = c.name,
-      id = c.id,
-      name = c.name,
-    })
-  end
-
-  Snacks.picker.select(items, {
-    prompt = 'Disconnect Database (keeps saved connection)',
-    format_item = function(item)
-      return (item.all and '󰅙 ' or '󰌺 ') .. item.text
-    end,
-  }, function(choice)
-    if not choice then
-      return
-    end
-    if choice.all then
-      for _, c in ipairs(active) do
-        if state.connections[c.id] then
-          pcall(conn_api.disconnect, c.id)
-        end
-      end
-      M.current_db = nil
-      M.current_db_name = nil
-      refresh_ui()
-      vim.notify('Disconnected all active database connections', vim.log.levels.INFO, { title = 'Database' })
-    else
-      do_disconnect(choice.id, choice.name)
-    end
   end)
 end
 
