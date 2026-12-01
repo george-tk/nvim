@@ -179,6 +179,9 @@ api.nvim_create_autocmd('FileType', {
     if vim.b[args.buf].spell_override == nil then
       opt_local.spell = true -- Enable spellchecking for notes unless explicitly toggled off
     end
+    if vim.b[args.buf].diagnostics_override == nil then
+      vim.diagnostic.enable(false, { bufnr = args.buf })
+    end
 
     -- Visual line navigation limited strictly to markdown files
     vim.keymap.set({ 'n', 'x' }, 'j', "v:count == 0 ? 'gj' : 'j'", { expr = true, silent = true, buffer = args.buf })

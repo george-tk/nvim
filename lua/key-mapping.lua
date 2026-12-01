@@ -65,6 +65,25 @@ _G.toggle_markdown_autocomplete = toggle_markdown_autocomplete
 vim.api.nvim_create_user_command('MarkdownAutocompleteToggle', toggle_markdown_autocomplete, { desc = 'Toggle Markdown Autocomplete' })
 vim.keymap.set('n', '<leader>mp', toggle_markdown_autocomplete, { desc = 'Toggle Markdown Autocomplete' })
 
+-- Toggle Diagnostics for current buffer (Markdown defaults to disabled in auto-commands.lua)
+local function toggle_diagnostics()
+  local buf = vim.api.nvim_get_current_buf()
+  local enabled = not vim.diagnostic.is_enabled { bufnr = buf }
+  vim.b[buf].diagnostics_override = enabled
+  vim.diagnostic.enable(enabled, { bufnr = buf })
+  if enabled and vim.bo[buf].buftype == '' then
+    local ok_lint, lint = pcall(require, 'lint')
+    if ok_lint then
+      lint.try_lint()
+    end
+  end
+  local state = enabled and 'Enabled' or 'Disabled'
+  vim.notify('Diagnostics: ' .. state, vim.log.levels.INFO, { title = 'Diagnostics' })
+end
+_G.toggle_diagnostics = toggle_diagnostics
+vim.api.nvim_create_user_command('DiagnosticsToggle', toggle_diagnostics, { desc = 'Toggle Buffer Diagnostics' })
+vim.keymap.set('n', '<leader>cd', toggle_diagnostics, { desc = 'Toggle Diagnostics' })
+
 -- Navigation: Markdown Table Cells & Function Parameters (<Tab> / <S-Tab>)
 vim.keymap.set('n', '<Tab>', function()
   if vim.bo.filetype == 'markdown' then

@@ -26,7 +26,7 @@ return {
     vim.api.nvim_create_autocmd({ 'BufReadPost', 'BufWritePost' }, {
       group = group,
       callback = function(args)
-        if vim.bo[args.buf].buftype ~= '' then
+        if vim.bo[args.buf].buftype ~= '' or not vim.diagnostic.is_enabled { bufnr = args.buf } then
           return
         end
         lint.try_lint()
