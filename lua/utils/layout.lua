@@ -151,6 +151,32 @@ local function get_explorer_pickers()
   return ok and pickers or nil
 end
 
+local function get_aws_pickers()
+  if not (Snacks and Snacks.picker and Snacks.picker.get) then
+    return nil
+  end
+  local ok, pickers = pcall(Snacks.picker.get, { source = 'aws_explorer' })
+  return ok and pickers or nil
+end
+
+local function win_belongs_to_pickers(win, cfg, pickers)
+  if not pickers then
+    return false
+  end
+  for _, p in ipairs(pickers) do
+    for _, part in ipairs { p.list, p.input, p.preview } do
+      if part and part.win and part.win.win == win then
+        return true
+      end
+    end
+    local root = p.layout and p.layout.root and p.layout.root.win
+    if root and (win == root or (cfg.relative == 'win' and cfg.win == root)) then
+      return true
+    end
+  end
+  return false
+end
+
 local function get_win_info(win)
   win = win or vim.api.nvim_get_current_win()
   if not vim.api.nvim_win_is_valid(win) then
@@ -170,29 +196,17 @@ local function get_win_info(win)
 
   local bt = vim.bo[buf].buftype
   local is_snacks_ft = ft:match '^snacks_picker' ~= nil or ft:match '^snacks_layout' ~= nil
-  local is_explorer = (ptype == 'explorer')
-    or (not is_float and is_snacks_ft)
-    -- The docked Explorer sidebar renders its list/input as floats anchored to a split root window,
-    -- so floats only count as the Explorer when they belong to the Explorer picker itself
-    -- (other floating pickers like <leader>ff must not hijack the Right Panel zone).
-    or (is_float and is_snacks_ft and (function()
-      local pickers = get_explorer_pickers()
-      if not pickers then
-        return false
-      end
-      for _, p in ipairs(pickers) do
-        for _, part in ipairs { p.list, p.input, p.preview } do
-          if part and part.win and part.win.win == win then
-            return true
-          end
-        end
-        local root = p.layout and p.layout.root and p.layout.root.win
-        if root and cfg.relative == 'win' and cfg.win == root then
-          return true
-        end
-      end
-      return false
-    end)())
+  local is_aws = (ptype == 'aws')
+    or (is_snacks_ft and win_belongs_to_pickers(win, cfg, get_aws_pickers()))
+  local is_explorer = not is_aws
+    and (
+      (ptype == 'explorer')
+      or (not is_float and is_snacks_ft)
+      -- The docked Explorer sidebar renders its list/input as floats anchored to a split root window,
+      -- so floats only count as the Explorer when they belong to the Explorer picker itself
+      -- (other floating pickers like <leader>ff must not hijack the Right Panel zone).
+      or (is_float and is_snacks_ft and win_belongs_to_pickers(win, cfg, get_explorer_pickers()))
+    )
   local is_dbui = not is_float and ((ptype == 'dbui') or (ft == 'dbui' or ft == 'sqmeow-drawer' or bname:find 'sqmeow://drawer' ~= nil))
   local is_opencode = not is_float
     and (
@@ -215,13 +229,14 @@ local function get_win_info(win)
   local is_jira = not is_float and ((ptype == 'jira') or (ft == 'jira-board') or (bname:find('jira: ', 1, true) ~= nil) or (bname:find('jira edit: ', 1, true) ~= nil))
 
   -- Right panel zone takes absolute precedence over bottom terminal
-  if is_explorer or is_dbui or is_opencode or is_neogit or is_dockyard or is_grugfar or is_jira or zone == 'right' then
+  if is_explorer or is_aws or is_dbui or is_opencode or is_neogit or is_dockyard or is_grugfar or is_jira or zone == 'right' then
     return {
       win = win,
       buf = buf,
       ft = ft,
       zone = 'right',
       is_explorer = is_explorer,
+      is_aws = is_aws,
       is_dbui = is_dbui,
       is_opencode = is_opencode,
       is_neogit = is_neogit,
@@ -251,6 +266,7 @@ local function get_win_info(win)
     ft = ft,
     zone = is_terminal and 'bottom' or (is_editor and 'editor' or 'unknown'),
     is_explorer = false,
+    is_aws = false,
     is_dbui = false,
     is_opencode = false,
     is_neogit = false,
@@ -265,7 +281,7 @@ local function get_win_info(win)
 end
 
 local function is_right_panel(info)
-  return info ~= nil and (info.is_explorer or info.is_dbui or info.is_opencode or info.is_neogit or info.is_dockyard or info.is_grugfar or info.is_jira)
+  return info ~= nil and (info.is_explorer or info.is_aws or info.is_dbui or info.is_opencode or info.is_neogit or info.is_dockyard or info.is_grugfar or info.is_jira)
 end
 
 local function find_win_type(key)
@@ -344,7 +360,7 @@ end
 -- Right Panel Registry (Single Source of Truth for the 7 Right Panels)
 -------------------------------------------------------------------------------
 
-local RIGHT_PANEL_ORDER = { 'explorer', 'dbui', 'opencode', 'neogit', 'dockyard', 'grugfar', 'jira' }
+local DEFAULT_RIGHT_PANEL_ORDER = { 'explorer', 'dbui', 'opencode', 'neogit', 'dockyard', 'grugfar', 'jira', 'aws' }
 
 local RIGHT_PANELS = {
   explorer = {
@@ -352,6 +368,14 @@ local RIGHT_PANELS = {
     label = '󰙅',
     default_width = function()
       return 35
+    end,
+    winfixbuf = true,
+  },
+  aws = {
+    info_key = 'is_aws',
+    label = '󰸏',
+    default_width = function()
+      return 38
     end,
     winfixbuf = true,
   },
@@ -413,12 +437,23 @@ local RIGHT_PANELS = {
   },
 }
 
+local function get_right_panel_order()
+  local configured = type(vim.g.right_panels) == 'table' and vim.g.right_panels or DEFAULT_RIGHT_PANEL_ORDER
+  local list = {}
+  for _, mode in ipairs(configured) do
+    if RIGHT_PANELS[mode] then
+      table.insert(list, mode)
+    end
+  end
+  return #list > 0 and list or DEFAULT_RIGHT_PANEL_ORDER
+end
+
 local function get_right_panel_mode(info)
   if not info then
     return nil
   end
-  for _, mode in ipairs(RIGHT_PANEL_ORDER) do
-    if info[RIGHT_PANELS[mode].info_key] then
+  for mode, spec in pairs(RIGHT_PANELS) do
+    if info[spec.info_key] then
       return mode
     end
   end
@@ -704,14 +739,16 @@ local function ensure_right_sidebar_precedence()
       end
     end
 
-    -- Keep Snacks Explorer child floats synced with the docked root width
-    local pickers = get_explorer_pickers()
-    if pickers then
-      for _, p in ipairs(pickers) do
-        if p.layout and p.layout.update then
-          pcall(function()
-            p.layout:update()
-          end)
+    -- Keep Snacks Explorer & AWS Explorer child floats synced with the docked root width
+    for _, list_fn in ipairs { get_explorer_pickers, get_aws_pickers } do
+      local pickers = list_fn()
+      if pickers then
+        for _, p in ipairs(pickers) do
+          if p.layout and p.layout.update then
+            pcall(function()
+              p.layout:update()
+            end)
+          end
         end
       end
     end
@@ -782,22 +819,24 @@ end
 function RightPanel.close_all()
   local closed = false
 
-  -- Close Snacks File Explorer picker if open
+  -- Close Snacks File Explorer & AWS Explorer pickers if open
   -- Close child floats (preview, list, input) before `p:close()` closes the docked root split,
   -- preventing Neovim from briefly flashing orphaned floats at column 0 (left side).
-  local pickers = get_explorer_pickers()
-  if pickers and #pickers > 0 then
-    for _, p in ipairs(pickers) do
-      for _, part in ipairs { p.preview, p.input, p.list } do
-        local pw = part and part.win and part.win.win
-        if pw and vim.api.nvim_win_is_valid(pw) then
-          pcall(vim.cmd, ('noautocmd call nvim_win_close(%d, v:true)'):format(pw))
+  for _, list_fn in ipairs { get_explorer_pickers, get_aws_pickers } do
+    local pickers = list_fn()
+    if pickers and #pickers > 0 then
+      for _, p in ipairs(pickers) do
+        for _, part in ipairs { p.preview, p.input, p.list } do
+          local pw = part and part.win and part.win.win
+          if pw and vim.api.nvim_win_is_valid(pw) then
+            pcall(vim.cmd, ('noautocmd call nvim_win_close(%d, v:true)'):format(pw))
+          end
         end
+        pcall(function()
+          p:close()
+        end)
+        closed = true
       end
-      pcall(function()
-        p:close()
-      end)
-      closed = true
     end
   end
 
@@ -966,6 +1005,21 @@ local RIGHT_PANEL_OPENERS = {
       }
     end
     schedule_precedence_and_lualine()
+  end,
+
+  aws = function()
+    focus_editor()
+    local ok_lazy, lazy = pcall(require, 'lazy')
+    if ok_lazy and lazy.load then
+      pcall(lazy.load, { plugins = { 'aws-explorer.nvim' } })
+    end
+    vim.schedule(function()
+      local ok_aws, aws_exp = pcall(require, 'aws-explorer')
+      if ok_aws and aws_exp and aws_exp.open then
+        aws_exp.open()
+      end
+      schedule_precedence_and_lualine()
+    end)
   end,
 
   dbui = function()
@@ -1196,6 +1250,9 @@ end
 function RightPanel.open_explorer(no_toggle)
   open_right_panel('explorer', no_toggle)
 end
+function RightPanel.open_aws(no_toggle)
+  open_right_panel('aws', no_toggle)
+end
 function RightPanel.open_dbui(no_toggle)
   open_right_panel('dbui', no_toggle)
 end
@@ -1217,7 +1274,7 @@ end
 
 function RightPanel.open_slot(slot_idx)
   prepare_nav()
-  local mode = RIGHT_PANEL_ORDER[slot_idx]
+  local mode = get_right_panel_order()[slot_idx]
   if mode then
     open_right_panel(mode, true)
   end
@@ -1232,9 +1289,10 @@ function RightPanel.lualine_component()
   end
   local cur_mode = RightPanel.active_mode or 'explorer'
 
+  local order = get_right_panel_order()
   local entries = {}
-  local num_slots = #RIGHT_PANEL_ORDER
-  for idx, mode in ipairs(RIGHT_PANEL_ORDER) do
+  local num_slots = #order
+  for idx, mode in ipairs(order) do
     local spec = RIGHT_PANELS[mode]
     local is_active = (mode == cur_mode)
     local running = spec.is_running and spec.is_running() or false

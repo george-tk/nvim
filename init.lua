@@ -16,6 +16,18 @@ vim.g.loaded_spellfile_plugin = 1
 vim.g.loaded_rplugin = 1
 vim.g.loaded_editorconfig = 1 -- Disable editorconfig for faster startup
 
+-- Right-panel order & visibility (reorder lines or comment out to hide from pill & slot keys)
+vim.g.right_panels = {
+  'explorer',
+  'dbui',
+  'opencode',
+  'neogit',
+  'dockyard',
+  'grugfar',
+  'jira',
+  'aws',
+}
+
 if vim.g.vscode then
   vim.keymap.set('n', '<Esc>', '<cmd>nohlsearch<CR>')
 else

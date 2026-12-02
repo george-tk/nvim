@@ -430,8 +430,8 @@ local function smart_goto_slot(n)
     vim.cmd 'stopinsert'
   end
 
-  -- 2. In Right Panel (Explorer, DBUI, AI, Neogit, Dockyard, GrugFar): switch to right panel slot 1..6
-  if info.is_explorer or info.is_dbui or info.is_opencode or info.is_neogit or info.is_dockyard or info.is_grugfar or info.is_jira then
+  -- 2. In Right Panel: switch to right panel slot n
+  if info.zone == 'right' then
     layout.RightPanel.open_slot(n)
     return
   end
@@ -462,7 +462,7 @@ local function smart_goto_slot(n)
   end
 end
 
-for i = 1, 7 do
+for i = 1, 9 do
   vim.keymap.set({ 'n', 't', 'i' }, '<M-' .. i .. '>', function()
     smart_goto_slot(i)
   end, { desc = 'Go to / Create Buffer or Panel Slot ' .. i })
