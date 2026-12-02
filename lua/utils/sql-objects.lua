@@ -510,7 +510,7 @@ function M.pick_objects(force_refresh)
     end
 
     Snacks.picker({
-      title = ('DB Objects [%s] — <CR> SQL · M-p Grid · M-e ERD · M-s Struct · M-t Templates · M-y Yank · M-r Refresh'):format(cname or 'db'),
+      title = ('DB Objects [%s] — M-l / <CR> SQL · M-p Grid · M-e ERD · M-s Struct · M-t Templates · M-y Yank · M-r Refresh'):format(cname or 'db'),
       items = items,
       preview = 'preview',
       format = function(item)
@@ -540,8 +540,6 @@ function M.pick_objects(force_refresh)
       win = {
         input = {
           keys = {
-            ['<Tab>'] = { 'list_down', mode = { 'i', 'n' } },
-            ['<S-Tab>'] = { 'list_up', mode = { 'i', 'n' } },
             ['<M-p>'] = { 'grid_peek', mode = { 'i', 'n' }, desc = 'Grid Peek' },
             ['<M-e>'] = { 'open_erd', mode = { 'i', 'n' }, desc = 'Open ERD' },
             ['<M-s>'] = { 'open_structure', mode = { 'i', 'n' }, desc = 'Table Structure' },
@@ -555,8 +553,6 @@ function M.pick_objects(force_refresh)
         },
         list = {
           keys = {
-            ['<Tab>'] = { 'list_down', mode = { 'n' } },
-            ['<S-Tab>'] = { 'list_up', mode = { 'n' } },
             ['<M-p>'] = { 'grid_peek', mode = { 'n' }, desc = 'Grid Peek' },
             ['<M-e>'] = { 'open_erd', mode = { 'n' }, desc = 'Open ERD' },
             ['<M-s>'] = { 'open_structure', mode = { 'n' }, desc = 'Table Structure' },

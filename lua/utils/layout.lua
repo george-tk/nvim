@@ -1907,7 +1907,7 @@ local function smart_navigate_down()
 end
 
 -------------------------------------------------------------------------------
--- Window Resizing (<M-h/j/k/l> & <C-w>=)
+-- Window Resizing (<M-H/J/K/L> & <C-w>=)
 -------------------------------------------------------------------------------
 
 local function record_split_ratios(info_key)

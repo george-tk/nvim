@@ -25,7 +25,7 @@ return {
                   mode = { 'i', 'n' },
                   desc = 'Bottom Output',
                 },
-                ['<M-h>'] = {
+                ['<M-H>'] = {
                   function()
                     if _G.smart_resize_width then
                       _G.smart_resize_width(-3)
@@ -34,7 +34,7 @@ return {
                   mode = { 'i', 'n' },
                   desc = 'Expand Explorer',
                 },
-                ['<M-l>'] = {
+                ['<M-L>'] = {
                   function()
                     if _G.smart_resize_width then
                       _G.smart_resize_width(3)
@@ -56,7 +56,7 @@ return {
                   mode = { 'n' },
                   desc = 'Bottom Output',
                 },
-                ['<M-h>'] = {
+                ['<M-H>'] = {
                   function()
                     if _G.smart_resize_width then
                       _G.smart_resize_width(-3)
@@ -65,7 +65,7 @@ return {
                   mode = { 'n' },
                   desc = 'Expand Explorer',
                 },
-                ['<M-l>'] = {
+                ['<M-L>'] = {
                   function()
                     if _G.smart_resize_width then
                       _G.smart_resize_width(3)

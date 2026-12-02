@@ -326,7 +326,7 @@ return {
         },
       },
 
-      -- Cmdline completion with guarded <CR>: only accept if you explicitly selected an item
+      -- Cmdline completion: <M-h/j/k/l> nav & accept; <CR> always executes immediately
       cmdline = {
         enabled = true,
         sources = { 'path', 'cmdline', 'buffer' },
@@ -336,22 +336,14 @@ return {
         },
         keymap = {
           preset = 'none',
-          ['<CR>'] = {
-            function(cmp)
-              if cmp.is_menu_visible and cmp.get_selected_item then
-                if cmp.is_menu_visible() and cmp.get_selected_item() then
-                  return cmp.accept_and_enter()
-                end
-              end
-            end,
-            'fallback',
-          },
-          ['<Tab>'] = { 'show', 'select_next', 'fallback' },
-          ['<S-Tab>'] = { 'show', 'select_prev', 'fallback' },
+          ['<M-j>'] = { 'select_next', 'fallback' },
+          ['<M-k>'] = { 'select_prev', 'fallback' },
+          ['<M-l>'] = { 'select_and_accept', 'fallback' },
+          ['<M-h>'] = { 'hide', 'fallback' },
         },
       },
 
-      -- Insert-mode keymaps: snippet jump first -> select next -> fallback
+      -- Insert-mode keymaps: <M-h/j/k/l> completion & snippets; frees <CR> and <Tab>
       keymap = {
         preset = 'none',
 
@@ -361,25 +353,14 @@ return {
         -- Hide
         ['<C-e>'] = { 'hide', 'fallback' },
 
-        -- Guarded <CR>: accept only when a selection exists; else newline
-        ['<CR>'] = {
-          function(cmp)
-            if cmp.is_menu_visible and cmp.get_selected_item then
-              if cmp.is_menu_visible() and cmp.get_selected_item() then
-                return cmp.accept()
-              end
-            end
-          end,
-          'fallback',
-        },
+        -- Home-row completion & snippet navigation (<M-h/j/k/l>)
+        ['<M-j>'] = { 'show', 'select_next', 'fallback' },
+        ['<M-k>'] = { 'show', 'select_prev', 'fallback' },
+        ['<M-l>'] = { 'select_and_accept', 'snippet_forward', 'fallback' },
+        ['<M-h>'] = { 'hide', 'snippet_backward', 'fallback' },
 
-        -- Tab: Menu navigation when popup is visible -> Snippet jumping when popup is closed -> Markdown Table -> Fallback
+        -- Tab: Snippet jumping -> Markdown Table -> Fallback (indent)
         ['<Tab>'] = {
-          function(cmp)
-            if cmp.is_visible() then
-              return cmp.select_next()
-            end
-          end,
           'snippet_forward',
           function()
             if in_markdown_table() then
@@ -392,11 +373,6 @@ return {
           'fallback',
         },
         ['<S-Tab>'] = {
-          function(cmp)
-            if cmp.is_visible() then
-              return cmp.select_prev()
-            end
-          end,
           'snippet_backward',
           function()
             if in_markdown_table() then
@@ -409,9 +385,9 @@ return {
           'fallback',
         },
 
-        -- Scroll docs if open
-        ['<C-b>'] = { 'scroll_documentation_up', 'fallback' },
-        ['<C-f>'] = { 'scroll_documentation_down', 'fallback' },
+        -- Scroll docs if open (unified with Normal mode <C-u>/<C-d>)
+        ['<C-u>'] = { 'scroll_documentation_up', 'fallback' },
+        ['<C-d>'] = { 'scroll_documentation_down', 'fallback' },
 
         -- Signature help toggle (frees <C-k> for layout.navigate_up in Insert mode)
         ['<C-s>'] = { 'show_signature', 'hide_signature', 'fallback' },

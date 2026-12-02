@@ -493,7 +493,7 @@ function M.select_projects(on_selected)
     end
 
     Snacks.picker({
-      title = 'Jira Projects — M-x / C-x Toggle · M-r Refresh · <CR> Save',
+      title = 'Jira Projects — M-x / C-x Toggle · M-r Refresh · M-l / <CR> Save',
       items = items,
       layout = {
         preset = 'default',
@@ -506,8 +506,6 @@ function M.select_projects(on_selected)
       win = {
         input = {
           keys = {
-            ['<Tab>'] = { 'list_down', mode = { 'i', 'n' } },
-            ['<S-Tab>'] = { 'list_up', mode = { 'i', 'n' } },
             ['<M-x>'] = { 'toggle_project', mode = { 'i', 'n' }, desc = 'Toggle Project' },
             ['<C-x>'] = { 'toggle_project', mode = { 'i', 'n' }, desc = 'Toggle Project' },
             ['<M-Space>'] = { 'toggle_project', mode = { 'i', 'n' }, desc = 'Toggle Project' },
@@ -518,8 +516,6 @@ function M.select_projects(on_selected)
         },
         list = {
           keys = {
-            ['<Tab>'] = { 'list_down', mode = { 'n', 'x' } },
-            ['<S-Tab>'] = { 'list_up', mode = { 'n', 'x' } },
             ['<Space>'] = { 'toggle_project', mode = { 'n' }, desc = 'Toggle Project' },
             ['x'] = { 'toggle_project', mode = { 'n' }, desc = 'Toggle Project' },
             ['<M-x>'] = { 'toggle_project', mode = { 'n' }, desc = 'Toggle Project' },

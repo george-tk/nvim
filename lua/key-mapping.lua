@@ -8,8 +8,10 @@ vim.keymap.set({ 'n', 'v' }, '<Space>', '<Nop>', { silent = true })
 -- Clear highlights on search
 vim.keymap.set('n', '<Esc>', '<cmd>nohlsearch<CR>')
 
--- Exit terminal mode
-vim.keymap.set('t', '<Esc><Esc>', '<C-\\><C-n>', { desc = 'Exit Terminal Mode' })
+-- Unified Normal-mode return (<M-n> across all modes; matches <Esc> in Normal, zero <Esc> lag in Terminal)
+vim.keymap.set('n', '<M-n>', '<cmd>nohlsearch<CR>', { desc = 'Clear Search Highlight' })
+vim.keymap.set({ 'i', 'v', 'c' }, '<M-n>', '<Esc>', { desc = 'Return to Normal Mode' })
+vim.keymap.set('t', '<M-n>', '<C-\\><C-n>', { desc = 'Exit Terminal Mode' })
 
 -- Clipboard-Safe Editing (Deletes/Changes go to black hole; X = Cut)
 vim.keymap.set({ 'n', 'x' }, 'd', '"_d', { desc = 'Delete (no yank)' })
@@ -412,7 +414,7 @@ _G.smart_close = smart_close
 vim.keymap.set('n', '<leader>q', smart_close, { desc = 'Close Buffer' })
 vim.keymap.set({ 'n', 't', 'i' }, '<C-q>', smart_close, { desc = 'Close Buffer / Quit Terminal' })
 
--- Smart slot navigation (<C-1> through <C-6>) across Editor, Terminal, and Sidebar
+-- Smart slot navigation (<M-1> through <M-7>) across Editor, Terminal, and Sidebar
 local function smart_goto_slot(n)
   local layout = get_layout()
   local cur_win = vim.api.nvim_get_current_win()
@@ -461,19 +463,10 @@ local function smart_goto_slot(n)
 end
 
 for i = 1, 7 do
-  vim.keymap.set({ 'n', 't', 'i' }, '<C-' .. i .. '>', function()
+  vim.keymap.set({ 'n', 't', 'i' }, '<M-' .. i .. '>', function()
     smart_goto_slot(i)
   end, { desc = 'Go to / Create Buffer or Panel Slot ' .. i })
 end
-
--- Terminal emulator fallbacks: <C-2> often sends NUL (<C-@>), and <C-6> often sends <C-^>
-vim.keymap.set({ 'n', 't', 'i' }, '<C-@>', function()
-  smart_goto_slot(2)
-end, { desc = 'Go to / Create Buffer or Terminal 2 (C-2 fallback)' })
-
-vim.keymap.set({ 'n', 't', 'i' }, '<C-^>', function()
-  smart_goto_slot(6)
-end, { desc = 'Go to Panel Slot 6 (C-6 fallback)' })
 
 vim.keymap.set('n', '<leader>n', function()
   local ok, ring = pcall(require, 'utils.buffer-ring')
@@ -498,6 +491,8 @@ end, { desc = 'Toggle Pin Buffer' })
 vim.keymap.set('n', '<leader>Q', '<cmd>confirm qa<CR>', { desc = 'Quit Neovim' })
 vim.keymap.set('n', '<leader><Tab>', smart_bnext, { desc = 'Next Buffer' })
 vim.keymap.set('n', '<leader><S-Tab>', smart_bprev, { desc = 'Previous Buffer' })
+vim.keymap.set('n', 'L', smart_bnext, { desc = 'Next Buffer' })
+vim.keymap.set('n', 'H', smart_bprev, { desc = 'Previous Buffer' })
 vim.keymap.set('n', '<leader>r', function()
   local ed = get_layout().get_editor_win()
   if ed and vim.api.nvim_win_is_valid(ed) then
@@ -589,22 +584,34 @@ vim.keymap.set({ 'n', 't', 'i' }, '<C-j>', function()
 end, { desc = 'Down / Bottom Output' })
 
 -------------------------------------------------------------------------------
--- Window Resizing (<M-h/j/k/l> & <C-w>=)
+-- Home-Row Insert & Cmdline Fallbacks (<M-h/j/k/l>)
+-- (blink.cmp and snacks.picker take priority when menus/pickers are open)
+-------------------------------------------------------------------------------
+
+vim.keymap.set('i', '<M-h>', '<Left>', { desc = 'Move Left (Insert)' })
+vim.keymap.set('i', '<M-l>', '<Right>', { desc = 'Move Right (Insert)' })
+vim.keymap.set('c', '<M-h>', '<Left>', { desc = 'Move Left (Cmdline)' })
+vim.keymap.set('c', '<M-l>', '<Right>', { desc = 'Move Right (Cmdline)' })
+vim.keymap.set('c', '<M-j>', '<Down>', { desc = 'Next History (Cmdline)' })
+vim.keymap.set('c', '<M-k>', '<Up>', { desc = 'Prev History (Cmdline)' })
+
+-------------------------------------------------------------------------------
+-- Window Resizing (<M-H/J/K/L> & <C-w>=)
 -------------------------------------------------------------------------------
 
 vim.keymap.set('n', '<C-w>=', function()
   get_layout().reset_window_layout()
 end, { desc = 'Reset Default Window Layout' })
 
-vim.keymap.set({ 'n', 'i', 't' }, '<M-h>', function()
+vim.keymap.set({ 'n', 'i', 't' }, '<M-H>', function()
   get_layout().resize_width(-3)
 end, { desc = 'Resize Width / Expand Explorer' })
-vim.keymap.set({ 'n', 'i', 't' }, '<M-l>', function()
+vim.keymap.set({ 'n', 'i', 't' }, '<M-L>', function()
   get_layout().resize_width(3)
 end, { desc = 'Resize Width / Shrink Explorer' })
-vim.keymap.set({ 'n', 'i', 't' }, '<M-k>', function()
+vim.keymap.set({ 'n', 'i', 't' }, '<M-K>', function()
   get_layout().resize_height(2)
 end, { desc = 'Expand Bottom Height +2' })
-vim.keymap.set({ 'n', 'i', 't' }, '<M-j>', function()
+vim.keymap.set({ 'n', 'i', 't' }, '<M-J>', function()
   get_layout().resize_height(-2)
 end, { desc = 'Shrink Bottom Height -2' })
