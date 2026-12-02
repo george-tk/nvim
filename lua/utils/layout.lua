@@ -360,7 +360,7 @@ end
 -- Right Panel Registry (Single Source of Truth for the 7 Right Panels)
 -------------------------------------------------------------------------------
 
-local RIGHT_PANEL_ORDER = { 'explorer', 'dbui', 'aws', 'opencode', 'neogit', 'dockyard', 'grugfar', 'jira' }
+local DEFAULT_RIGHT_PANEL_ORDER = { 'explorer', 'dbui', 'opencode', 'neogit', 'dockyard', 'grugfar', 'jira', 'aws' }
 
 local RIGHT_PANELS = {
   explorer = {
@@ -437,12 +437,23 @@ local RIGHT_PANELS = {
   },
 }
 
+local function get_right_panel_order()
+  local configured = type(vim.g.right_panels) == 'table' and vim.g.right_panels or DEFAULT_RIGHT_PANEL_ORDER
+  local list = {}
+  for _, mode in ipairs(configured) do
+    if RIGHT_PANELS[mode] then
+      table.insert(list, mode)
+    end
+  end
+  return #list > 0 and list or DEFAULT_RIGHT_PANEL_ORDER
+end
+
 local function get_right_panel_mode(info)
   if not info then
     return nil
   end
-  for _, mode in ipairs(RIGHT_PANEL_ORDER) do
-    if info[RIGHT_PANELS[mode].info_key] then
+  for mode, spec in pairs(RIGHT_PANELS) do
+    if info[spec.info_key] then
       return mode
     end
   end
@@ -1263,7 +1274,7 @@ end
 
 function RightPanel.open_slot(slot_idx)
   prepare_nav()
-  local mode = RIGHT_PANEL_ORDER[slot_idx]
+  local mode = get_right_panel_order()[slot_idx]
   if mode then
     open_right_panel(mode, true)
   end
@@ -1278,9 +1289,10 @@ function RightPanel.lualine_component()
   end
   local cur_mode = RightPanel.active_mode or 'explorer'
 
+  local order = get_right_panel_order()
   local entries = {}
-  local num_slots = #RIGHT_PANEL_ORDER
-  for idx, mode in ipairs(RIGHT_PANEL_ORDER) do
+  local num_slots = #order
+  for idx, mode in ipairs(order) do
     local spec = RIGHT_PANELS[mode]
     local is_active = (mode == cur_mode)
     local running = spec.is_running and spec.is_running() or false
