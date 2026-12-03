@@ -1,6 +1,11 @@
+local local_dir = vim.fn.expand '~/Projects/aws-explorer.nvim'
+local has_local = vim.fn.isdirectory(local_dir) == 1
+
 return {
   {
-    dir = vim.fn.expand '~/Projects/aws-explorer.nvim',
+    not has_local and 'george-tk/aws-explorer.nvim' or nil,
+    dir = has_local and local_dir or nil,
+    branch = not has_local and 'feat/sso-profiles' or nil,
     name = 'aws-explorer.nvim',
     cmd = { 'AwsExplorer' },
     keys = {
@@ -17,7 +22,10 @@ return {
       },
     },
     opts = {
-      profile = 'floci',
+      sso = {
+        auto_login = true,
+        default_region = 'eu-west-2',
+      },
       profiles = {
         floci = {
           endpoint_url = 'http://localhost:4566',
