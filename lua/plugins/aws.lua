@@ -5,7 +5,7 @@ return {
   {
     not has_local and 'george-tk/aws-explorer.nvim' or nil,
     dir = has_local and local_dir or nil,
-    branch = not has_local and 'feat/sso-profiles' or nil,
+    branch = not has_local and 'dev' or nil,
     name = 'aws-explorer.nvim',
     cmd = { 'AwsExplorer' },
     keys = {
