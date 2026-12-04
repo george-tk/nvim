@@ -362,17 +362,9 @@ local function smart_close()
       require('lualine').refresh()
     end)
 
-    local ok_p, persistence = pcall(require, 'persistence')
-    if ok_p and persistence.current then
-      local sfile = persistence.current()
-      if sfile and vim.fn.filereadable(sfile) == 1 then
-        pcall(vim.fn.delete, sfile)
-      end
-      local fallback = persistence.current { branch = false }
-      if fallback and vim.fn.filereadable(fallback) == 1 then
-        pcall(vim.fn.delete, fallback)
-      end
-    end
+    pcall(function()
+      require('persistence').save()
+    end)
   end
 end
 
@@ -591,7 +583,7 @@ end, { desc = 'Down / Bottom Output' })
 vim.keymap.set('i', '<M-h>', '<Left>', { desc = 'Move Left (Insert)' })
 vim.keymap.set('i', '<M-l>', '<Right>', { desc = 'Move Right (Insert)' })
 vim.keymap.set('c', '<M-h>', '<Left>', { desc = 'Move Left (Cmdline)' })
-vim.keymap.set('c', '<M-l>', '<Right>', { desc = 'Move Right (Cmdline)' })
+vim.keymap.set('c', '<M-l>', '<CR>', { desc = 'Execute / Confirm (Cmdline)' })
 vim.keymap.set('c', '<M-j>', '<Down>', { desc = 'Next History (Cmdline)' })
 vim.keymap.set('c', '<M-k>', '<Up>', { desc = 'Prev History (Cmdline)' })
 
