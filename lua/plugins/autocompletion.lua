@@ -338,7 +338,7 @@ return {
           preset = 'none',
           ['<M-j>'] = { 'select_next', 'fallback' },
           ['<M-k>'] = { 'select_prev', 'fallback' },
-          ['<M-l>'] = { 'select_and_accept', 'fallback' },
+          ['<M-l>'] = { 'accept', 'fallback' },
           ['<M-h>'] = { 'hide', 'fallback' },
         },
       },
