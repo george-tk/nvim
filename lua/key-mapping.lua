@@ -362,17 +362,9 @@ local function smart_close()
       require('lualine').refresh()
     end)
 
-    local ok_p, persistence = pcall(require, 'persistence')
-    if ok_p and persistence.current then
-      local sfile = persistence.current()
-      if sfile and vim.fn.filereadable(sfile) == 1 then
-        pcall(vim.fn.delete, sfile)
-      end
-      local fallback = persistence.current { branch = false }
-      if fallback and vim.fn.filereadable(fallback) == 1 then
-        pcall(vim.fn.delete, fallback)
-      end
-    end
+    pcall(function()
+      require('persistence').save()
+    end)
   end
 end
 

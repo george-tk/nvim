@@ -10,6 +10,27 @@ local function has_real_buffers()
   return false
 end
 
+local function ensure_session()
+  pcall(function()
+    local p = require 'persistence'
+    if vim.fn.filereadable(p.current()) == 0 and vim.fn.filereadable(p.current { branch = false }) == 0 then
+      p.save()
+    end
+  end)
+end
+
+local function open_explorer_if_empty()
+  if has_real_buffers() then
+    return
+  end
+  local ok, layout = pcall(require, 'utils.layout')
+  if ok and layout.RightPanel and layout.RightPanel.open_explorer then
+    layout.RightPanel.open_explorer(true)
+  elseif Snacks and Snacks.explorer then
+    Snacks.explorer { hidden = true, ignored = true, layout = { layout = { position = 'right', width = 35 } } }
+  end
+end
+
 local cached_sessions, cached_sessions_at = nil, 0
 
 local function scan_recent_sessions()
@@ -128,30 +149,28 @@ local function open_project_clean(dir, target_file)
 
   pcall(vim.cmd, 'only')
   vim.fn.chdir(dir)
+  ensure_session()
 
   pcall(function()
     require('snacks.explorer.git').update(dir, { untracked = true })
   end)
 
-  local session_loaded = false
   if ok_p then
     local session_file = persistence.current()
     if vim.fn.filereadable(session_file) == 1 then
       persistence.load()
-      session_loaded = true
     else
       local fallback_file = persistence.current { branch = false }
       if fallback_file and vim.fn.filereadable(fallback_file) == 1 then
         persistence.load { branch = false }
-        session_loaded = true
       end
     end
   end
 
   if target_file then
     vim.cmd.edit(vim.fn.fnameescape(target_file))
-  elseif not session_loaded then
-    Snacks.picker.files { cwd = dir }
+  else
+    open_explorer_if_empty()
   end
 end
 
@@ -251,7 +270,7 @@ end
 _G.PickProjectSession = pick_project_session
 
 -- Handle `nvim <dir>` like opening a project: cd into it, restore its persistence session
--- if one exists, or leave a clean empty buffer (no dashboard / no explorer) if none exists.
+-- if one exists, otherwise open the right-panel explorer on the empty project.
 vim.api.nvim_create_autocmd('VimEnter', {
   group = vim.api.nvim_create_augroup('UserOpenDirectoryAsProject', { clear = true }),
   nested = true,
@@ -285,6 +304,7 @@ vim.api.nvim_create_autocmd('VimEnter', {
     pcall(function()
       require('lazy').load { plugins = { 'persistence.nvim' } }
     end)
+    ensure_session()
     local ok_p, persistence = pcall(require, 'persistence')
     if ok_p then
       local session_file = persistence.current()
@@ -297,6 +317,7 @@ vim.api.nvim_create_autocmd('VimEnter', {
         end
       end
     end
+    open_explorer_if_empty()
   end,
 })
 
