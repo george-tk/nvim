@@ -26,6 +26,11 @@ return {
         auto_login = true,
         default_region = 'eu-west-2',
       },
+      ec2 = {
+        terminal_opener = function(cmd, opts)
+          return require('utils.layout').BottomPanel.open_cmd_terminal(cmd, opts)
+        end,
+      },
       profiles = {
         floci = {
           endpoint_url = 'http://localhost:4566',

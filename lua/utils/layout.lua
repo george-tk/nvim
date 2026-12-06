@@ -375,6 +375,10 @@ local RIGHT_PANELS = {
     info_key = 'is_aws',
     label = '󰸏',
     default_width = function()
+      local ok, drawer = pcall(require, 'aws-explorer.ui.drawer')
+      if ok and drawer.target_width then
+        return drawer.target_width()
+      end
       return 38
     end,
     winfixbuf = true,
@@ -1582,6 +1586,95 @@ function BottomPanel.split_terminal(count)
     ensure_right_sidebar_precedence()
     refresh_lualine(true)
   end)
+end
+
+--- Open a dedicated command terminal (e.g. EC2 SSM/SSH session) as a new slot in the Bottom Panel.
+---@param cmd string|string[]
+---@param opts? { env?: table<string, string>, title?: string }
+---@return table|nil
+function BottomPanel.open_cmd_terminal(cmd, opts)
+  opts = opts or {}
+  close_dbout_win(false)
+  close_qf_win(false)
+  BottomPanel.active_mode = 'terminal'
+
+  local max_id = 0
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) then
+      local st = vim.b[b].snacks_terminal
+      if st and st.id and st.id > max_id then
+        max_id = st.id
+      end
+    end
+  end
+  local target_count = max_id + 1
+
+  local vis_win = get_visible_terminal_info()
+  if vis_win then
+    hide_terminal_if_visible()
+  end
+
+  local single_ed = get_single_editor_column_bottom_win()
+  local target_height = BottomPanel.custom_height or math.floor(vim.o.lines * 0.38)
+  local ed = single_ed or get_editor_win()
+  if ed and vim.api.nvim_win_is_valid(ed) then
+    vim.api.nvim_set_current_win(ed)
+  end
+
+  local term_handle
+  local function show_cmd_term()
+    if not (Snacks and Snacks.terminal and Snacks.terminal.open) then
+      return
+    end
+    term_handle = Snacks.terminal.open(cmd, {
+      count = target_count,
+      env = opts.env,
+      interactive = true,
+      win = {
+        position = 'bottom',
+        relative = single_ed and 'win' or 'editor',
+        win = single_ed or nil,
+        height = target_height,
+        wo = {
+          winbar = '',
+          winfixheight = true,
+          winfixbuf = true,
+        },
+        on_buf = function(term)
+          if term and term.buf and vim.api.nvim_buf_is_valid(term.buf) then
+            vim.b[term.buf].panel_zone = 'bottom'
+            vim.b[term.buf].panel_type = 'terminal'
+            if opts.title then
+              vim.b[term.buf].aws_terminal_title = opts.title
+            end
+          end
+        end,
+      },
+    })
+  end
+
+  if single_ed then
+    show_cmd_term()
+  else
+    with_opencode_preserved(show_cmd_term)
+  end
+
+  BottomPanel.active_terminal_count = target_count
+  ensure_right_sidebar_precedence()
+
+  if term_handle and term_handle.win and vim.api.nvim_win_is_valid(term_handle.win) then
+    vim.api.nvim_set_current_win(term_handle.win)
+  end
+  vim.cmd 'startinsert'
+  vim.schedule(function()
+    if term_handle and term_handle.win and vim.api.nvim_win_is_valid(term_handle.win) then
+      vim.api.nvim_set_current_win(term_handle.win)
+      vim.cmd 'startinsert'
+    end
+    refresh_lualine(true)
+  end)
+
+  return term_handle
 end
 
 function BottomPanel.open_dbout(no_toggle)
