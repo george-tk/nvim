@@ -31,13 +31,25 @@ return {
           end
           local ft = vim.bo[buf].filetype
           local name = vim.api.nvim_buf_get_name(buf)
-          if ft == 'dbui' or ft == 'dbout' or ft == 'sqmeow-drawer' or ft == 'sqmeow-result' or ft == 'sqmeow-erd' or name:find 'sqmeow://' ~= nil then
+          if ft == 'dbui' or ft == 'dbout' or ft == 'sqmeow-drawer' or ft == 'sqmeow-result' or ft == 'sqmeow-erd' or ft == 'sqmeow-explain' or name:find 'sqmeow://' ~= nil then
             vim.opt_local.spell = false
             for _, win in ipairs(vim.fn.win_findbuf(buf)) do
               if vim.api.nvim_win_is_valid(win) then
                 vim.wo[win].spell = false
               end
             end
+          end
+        end,
+      })
+
+      -- Refresh statusline whenever sqmeow changes a buffer's connection natively (#151)
+      vim.api.nvim_create_autocmd('User', {
+        group = db_ui_group,
+        pattern = 'SqmeowConnectionChanged',
+        callback = function()
+          local ok_lualine, lualine = pcall(require, 'lualine')
+          if ok_lualine and lualine.refresh then
+            lualine.refresh { place = { 'statusline' } }
           end
         end,
       })
@@ -230,16 +242,13 @@ return {
           end
           vim.b[args.buf].sqmeow_result_keymaps_bound = true
 
-          -- First/Last column navigation (next/prev column are built-in upstream on <Tab>/<S-Tab> and ]c/[c)
+          -- First/Last column navigation (next/prev column and gi cell inspector are built-in upstream)
           vim.keymap.set('n', 'g0', function()
             get_db().first_result_column()
           end, { buffer = args.buf, silent = true, desc = 'First Column' })
           vim.keymap.set('n', 'g$', function()
             get_db().last_result_column()
           end, { buffer = args.buf, silent = true, desc = 'Last Column' })
-          vim.keymap.set('n', 'gi', function()
-            require('utils.sql-cell-inspector').inspect_current_cell()
-          end, { buffer = args.buf, nowait = true, silent = true, desc = 'Inspect Cell (JSON / XML / Text)' })
 
           vim.keymap.set('n', 'q', function()
             if _G.smart_close then
@@ -309,9 +318,15 @@ return {
       {
         '<leader>be',
         function()
-          require('utils.sql-explain').explain_current()
+          local query = require 'sqmeow.api.query'
+          local mode = vim.fn.mode()
+          if mode == 'v' or mode == 'V' or mode == '\22' then
+            query.explain_selection()
+          else
+            query.explain_statement()
+          end
         end,
-        desc = 'Visual Explain Plan (Postgres)',
+        desc = 'Visual Explain Plan',
         mode = { 'n', 'v' },
       },
       {

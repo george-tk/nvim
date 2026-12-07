@@ -77,6 +77,7 @@ return {
             ['<M-k>'] = { 'list_up', mode = { 'i', 'n' } },
             ['<M-l>'] = { 'confirm', mode = { 'i', 'n' } },
             ['<M-h>'] = { 'cancel', mode = { 'i', 'n' } },
+            ['<M-o>'] = { 'opencode_send', mode = { 'i', 'n' }, desc = 'Send to OpenCode' },
             ['<c-u>'] = { 'preview_scroll_up', mode = { 'i', 'n' } },
             ['<c-d>'] = { 'preview_scroll_down', mode = { 'i', 'n' } },
             ['<c-j>'] = false,
@@ -89,12 +90,24 @@ return {
             ['<M-k>'] = { 'list_up', mode = { 'n', 'x' } },
             ['<M-l>'] = { 'confirm', mode = { 'n', 'x' } },
             ['<M-h>'] = { 'cancel', mode = { 'n', 'x' } },
+            ['<M-o>'] = { 'opencode_send', mode = { 'n', 'x' }, desc = 'Send to OpenCode' },
             ['<c-u>'] = { 'preview_scroll_up', mode = { 'n', 'x' } },
             ['<c-d>'] = { 'preview_scroll_down', mode = { 'n', 'x' } },
             ['<c-j>'] = false,
             ['<c-k>'] = false,
           },
         },
+      },
+      actions = {
+        opencode_send = function(picker)
+          local items = vim.tbl_map(function(item)
+            return item.file and require('opencode').format { path = item.file, from = item.pos, to = item.end_pos } or item.text
+          end, picker:selected { fallback = true })
+          picker:close()
+          if #items > 0 then
+            require('opencode').prompt(table.concat(items, ', ') .. ' ')
+          end
+        end,
       },
       sources = {
         files = { hidden = true, ignored = false },

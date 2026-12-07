@@ -17,8 +17,8 @@ This document serves as the single source of truth for auditing, updating, and m
 
 ## 1. Upstream Baseline Reference & Inventory
 
-The table below catalogs all **38 installed plugins** managed by `lazy.nvim` as of **November 20, 2026**.
-- **Historical Audit Scope**: Covers updates from **July 1, 2026** to **November 20, 2026**.
+The table below catalogs all active plugins managed by `lazy.nvim` as of **December 7, 2026**.
+- **Historical Audit Scope**: Covers updates up to **December 7, 2026**.
 - **Future Audit Rule**: Any future session running an audit must **only** inspect commits introduced **after** the pinned baseline commit hash recorded in this table.
 
 ```bash
@@ -29,47 +29,47 @@ git -C ~/.local/share/nvim/lazy/<plugin_dir> log <BASELINE_COMMIT>..origin/HEAD 
 
 ### Master Plugin Inventory
 
-| Plugin Name | Repository Slug | Baseline Commit | Commit Date | Active Config File | Audit Status (Nov 2026) |
+| Plugin Name | Repository Slug | Baseline Commit | Commit Date | Active Config File | Audit Status (Dec 2026) |
 |---|---|---|---|---|---|
-| **snacks.nvim** | `folke/snacks.nvim` | `882c996` | 2026-05-25 | [`lua/plugins/snacks-*.lua`](file:///home/georgek/.config/nvim/lua/plugins/snacks-picker.lua) | ✓ Up to date on `main` (Right Panel Slot 1 `󰙅` Explorer) |
-| **blink.cmp** | `saghen/blink.cmp` | `78336bc` (`v1.10.2`) | 2026-04-04 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua) | ⚠️ Pinned to `v1.*`; 263 commits on `main` for v2 (still no `v2.0.0` tag) |
+| **snacks.nvim** | `folke/snacks.nvim` | `882c996` | 2026-05-25 | [`lua/plugins/snacks-*.lua`](file:///home/georgek/.config/nvim/lua/plugins/snacks-picker.lua) | ✓ Up to date on `main` (Explorer, Picker, Notifier + LSP Progress, Words `]]`/`[[`, Terminal, Zen) |
+| **blink.cmp** | `saghen/blink.cmp` | `78336bc` (`v1.10.2`) | 2026-04-04 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua) | ⚠️ Pinned to `v1.*`; 275 commits on `main` for v2 (still no `v2.0.0` tag) |
 | **blink-cmp-dictionary** | `Kaiser-Yang/blink-cmp-dictionary` | `898a958` | 2026-06-01 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua#L44) | ✓ Up to date |
-| **LuaSnip** | `L3MON4D3/LuaSnip` | `0abc8f3` | 2026-05-19 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua#L10) | ✓ Unpinned from `v2.*` and updated to `master` (Neovim 0.12 API fixes) |
-| **friendly-snippets** | `rafamadriz/friendly-snippets` | `7a1c9f7` | 2026-11-08 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua#L18) | ✓ Updated (HTML snippet overhaul, Liquid updates, Javadoc fix) |
+| **LuaSnip** | `L3MON4D3/LuaSnip` | `0abc8f3` | 2026-05-19 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua#L10) | ✓ Up to date on `master` |
+| **friendly-snippets** | `rafamadriz/friendly-snippets` | `7a1c9f7` | 2026-11-08 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua#L18) | ✓ Up to date |
 | **lspkind.nvim** | `onsails/lspkind.nvim` | `c7274c4` | 2026-01-29 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua#L47) | ✓ Up to date |
 | **lazydev.nvim** | `folke/lazydev.nvim` | `ff2cbcb` | 2026-03-14 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua#L6) | ✓ Up to date |
-| **nvim-lspconfig** | `neovim/nvim-lspconfig` | `4648fd8` (`v2.13.0`) | 2026-11-18 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua#L19) | ✓ Updated to `v2.13.0`; Neovim 0.11+ `root_dir(bufnr, on_dir)` compatible |
+| **nvim-lspconfig** | `neovim/nvim-lspconfig` | `06aa01dd` | 2026-12-02 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua#L19) | ✓ Updated (+18 commits: dbt, oxlint/oxfmt, codebook, roc) |
 | **mason.nvim** | `mason-org/mason.nvim` | `2a6940a` | 2026-06-11 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua#L22) | ✓ Up to date |
-| **mason-lspconfig.nvim** | `mason-org/mason-lspconfig.nvim` | `761d376` | 2026-11-19 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua#L23) | ✓ Updated (generated server mappings #713–#716) |
+| **mason-lspconfig.nvim** | `mason-org/mason-lspconfig.nvim` | `761d376` | 2026-11-19 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua#L23) | ✓ Up to date |
 | **mason-tool-installer.nvim** | `WhoIsSethDaniel/mason-tool-installer.nvim` | `443f1ef` | 2026-01-22 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua#L24) | ✓ Up to date |
-| **nvim-lint** | `mfussenegger/nvim-lint` | `6bf29b9` | 2026-11-19 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua) | ✓ Newly added & up to date |
-| **schemastore.nvim** | `b0o/SchemaStore.nvim` | `abc95e1` | 2026-11-20 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua) | ✓ Newly added & up to date (JSON/YAML schemas) |
-| **fidget.nvim** | `j-hui/fidget.nvim` | `9e02016` | 2026-09-03 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua#L27) | ✓ Up to date |
-| **conform.nvim** | `stevearc/conform.nvim` | `016802d` | 2026-08-11 | [`lua/plugins/autoformat.lua`](file:///home/georgek/.config/nvim/lua/plugins/autoformat.lua) | ✓ Standardized on `<leader>cf` |
-| **nvim-treesitter** | `nvim-treesitter/nvim-treesitter` | `37e52c7` | 2026-11-18 | [`lua/plugins/treesitter.lua`](file:///home/georgek/.config/nvim/lua/plugins/treesitter.lua#L3) | ✓ Updated (`main` branch; C# v0.24.0, zsh, jinja_inline) |
+| **nvim-lint** | `mfussenegger/nvim-lint` | `6bf29b9` | 2026-11-19 | [`lua/plugins/lint.lua`](file:///home/georgek/.config/nvim/lua/plugins/lint.lua) | ✓ Up to date |
+| **schemastore.nvim** | `b0o/SchemaStore.nvim` | `29a31ff` | 2026-12-07 | [`lua/plugins/lsp.lua`](file:///home/georgek/.config/nvim/lua/plugins/lsp.lua) | ✓ Updated (+15 SchemaStore catalog updates) |
+| **conform.nvim** | `stevearc/conform.nvim` | `3b3a6a2` | 2026-12-04 | [`lua/plugins/autoformat.lua`](file:///home/georgek/.config/nvim/lua/plugins/autoformat.lua) | ✓ Updated (+14 commits: EOF newline fix, `sqlfluff` dialect fallback, `%` filename fix) |
+| **nvim-treesitter** | `nvim-treesitter/nvim-treesitter` | `5cd21b87` | 2026-12-05 | [`lua/plugins/treesitter.lua`](file:///home/georgek/.config/nvim/lua/plugins/treesitter.lua#L3) | ✓ Updated (+6 parser updates on `main`) |
 | **nvim-treesitter-textobjects** | `nvim-treesitter/nvim-treesitter-textobjects` | `5c7b026` | 2026-09-03 | [`lua/plugins/treesitter.lua`](file:///home/georgek/.config/nvim/lua/plugins/treesitter.lua#L19) | ✓ Dedicated exclusively to jump motions |
-| **mini.ai** | `echasnovski/mini.ai` | `c2e6e88` | 2026-11-13 | [`lua/plugins/mini-ai.lua`](file:///home/georgek/.config/nvim/lua/plugins/mini-ai.lua) | ✓ Updated (clean `:mode` unecho refactor) |
-| **neocodeium** | `monkoose/neocodeium` | `0db61bf` | 2026-11-08 | [`lua/plugins/neocodeium.lua`](file:///home/georgek/.config/nvim/lua/plugins/neocodeium.lua) | 🛑 **DISCONTINUED UPSTREAM** — Codeium/Windsurf/Devin shut down server access Nov 2026; candidate for removal/replacement |
-| **opencode.nvim** | `nickjvandyke/opencode.nvim` | `84eabfb` (`v1.0.2`) | 2026-09-14 | [`lua/plugins/opencode.lua`](file:///home/georgek/.config/nvim/lua/plugins/opencode.lua) | ⚠️ Pinned to `version = '*'` (`v1.0.2`); CLI `1.19.4` (latest stable `v1.19.6`, `v2.x` still pre-release) |
-| **gitsigns.nvim** | `lewis6991/gitsigns.nvim` | `c0862d3` | 2026-11-17 | [`lua/plugins/gitsigns.lua`](file:///home/georgek/.config/nvim/lua/plugins/gitsigns.lua) | ✓ Updated (`watch_gitdir` atime/debounce fixes, Shift-Enter diff focus fix) |
-| **neogit** | `NeogitOrg/neogit` | `17929b7` | 2026-11-17 | [`lua/plugins/neogit.lua`](file:///home/georgek/.config/nvim/lua/plugins/neogit.lua) | ✓ Docked in Right Panel Slot 4 `󰊢` (`48%` width, VS Code Source Control workflow + WSL GPG loopback) |
+| **mini.ai** | `echasnovski/mini.ai` | `813d10a` | 2026-12-01 | [`lua/plugins/mini-ai.lua`](file:///home/georgek/.config/nvim/lua/plugins/mini-ai.lua) | ✓ Updated (+1 docs commit) |
+| **csvview.nvim** | `hat0uma/csvview.nvim` | `8248a60` | 2026-12-03 | [`lua/plugins/csvview.lua`](file:///home/georgek/.config/nvim/lua/plugins/csvview.lua) | ✓ Updated (+2 commits: large file parser optimization #99) |
+| **opencode.nvim** | `nickjvandyke/opencode.nvim` | `4851ae5` (`main`) | 2026-12-01 | [`lua/plugins/opencode.lua`](file:///home/georgek/.config/nvim/lua/plugins/opencode.lua) | ✓ Migrated to `main` (v2) with CLI `v2.4.5`; v2 `/api/session/*` endpoints + `layout.lua` launcher updated |
+| **gitsigns.nvim** | `lewis6991/gitsigns.nvim` | `3a807e2` | 2026-12-04 | [`lua/plugins/gitsigns.lua`](file:///home/georgek/.config/nvim/lua/plugins/gitsigns.lua) | ✓ Updated (+15 commits: separate staged/unstaged diff, clean/smudge filters, refresh/blame fixes) |
+| **neogit** | `NeogitOrg/neogit` | `08e2f8f4` | 2026-12-05 | [`lua/plugins/neogit.lua`](file:///home/georgek/.config/nvim/lua/plugins/neogit.lua) | ✓ Updated (+23 commits: filetype/ftplugin ordering #2040, hidden git config queries #2054, keypad prefixes) |
 | **diffview.nvim** | `sindrets/diffview.nvim` | `4516612` | 2024-06-13 | [`lua/plugins/neogit.lua`](file:///home/georgek/.config/nvim/lua/plugins/neogit.lua#L5) | Stable; `<leader>gd` toggles cleanly |
-| **dockyard.nvim** | `emrearmagan/dockyard.nvim` | `422ba43` | 2026-09-18 | [`lua/plugins/dockyard.lua`](file:///home/georgek/.config/nvim/lua/plugins/dockyard.lua) | ✓ Docked in Right Panel Slot 5 `󰡨` (`48%` width, sub-views/logs/files confined) |
-| **grug-far.nvim** | `MagicDuck/grug-far.nvim` | `91b7e58` | 2026-10-21 | [`lua/plugins/grug-far.lua`](file:///home/georgek/.config/nvim/lua/plugins/grug-far.lua) | ✓ Docked in Right Panel Slot 6 `󰛔` (`45%` width, `<leader>fs` & `<leader>fW`) |
-| **jira.nvim** | `letieu/jira.nvim` | `fefe20d` | 2026-09-26 | [`lua/plugins/jira.lua`](file:///home/georgek/.config/nvim/lua/plugins/jira.lua) | ✓ Docked in Right Panel Slot 7 `` (`55%` width, 4-tab UI, global local tickets, multi-project picker) |
+| **dockyard.nvim** | `emrearmagan/dockyard.nvim` | `422ba43` | 2026-09-18 | [`lua/plugins/dockyard.lua`](file:///home/georgek/.config/nvim/lua/plugins/dockyard.lua) | ✓ Up to date (Right Panel Slot 5 `󰡨`) |
+| **grug-far.nvim** | `MagicDuck/grug-far.nvim` | `91b7e58` | 2026-10-21 | [`lua/plugins/grug-far.lua`](file:///home/georgek/.config/nvim/lua/plugins/grug-far.lua) | ✓ Up to date (Right Panel Slot 6 `󰛔`) |
+| **jira.nvim** | `letieu/jira.nvim` | `fefe20d` | 2026-09-26 | [`lua/plugins/jira.lua`](file:///home/georgek/.config/nvim/lua/plugins/jira.lua) | ✓ Up to date (Right Panel Slot 7 ``) |
+| **aws-explorer.nvim** | local (`~/Projects/aws-explorer.nvim`) | local | — | [`lua/plugins/aws.lua`](file:///home/georgek/.config/nvim/lua/plugins/aws.lua) | Local user plugin |
 | **which-key.nvim** | `folke/which-key.nvim` | `3aab214` (`v3.*`) | 2025-10-28 | [`lua/plugins/which-key.lua`](file:///home/georgek/.config/nvim/lua/plugins/which-key.lua) | ✓ Modern v3 spec format verified |
-| **lualine.nvim** | `nvim-lualine/lualine.nvim` | `221ce6b` | 2026-05-31 | [`lua/plugins/lualine.lua`](file:///home/georgek/.config/nvim/lua/plugins/lualine.lua) | ✓ Unified 3-zone component in `lualine_c` (4-slot Editor, Bottom Tracker, 7-slot Right Panel, faint slot numbers) |
-| **catppuccin** | `catppuccin/nvim` | `edefef7` | 2026-08-09 | [`lua/plugins/colorscheme.lua`](file:///home/georgek/.config/nvim/lua/plugins/colorscheme.lua) | ✓ Auto-integrations for Snacks/Blink audited |
-| **render-markdown.nvim** | `MeanderingProgrammer/render-markdown.nvim` | `a67f826` | 2026-11-17 | [`lua/plugins/markdown.lua`](file:///home/georgek/.config/nvim/lua/plugins/markdown.lua#L3) | ✓ Up to date |
+| **lualine.nvim** | `nvim-lualine/lualine.nvim` | `221ce6b` | 2026-05-31 | [`lua/plugins/lualine.lua`](file:///home/georgek/.config/nvim/lua/plugins/lualine.lua) | ✓ Up to date |
+| **catppuccin** | `catppuccin/nvim` | `edefef7` | 2026-08-09 | [`lua/plugins/colorscheme.lua`](file:///home/georgek/.config/nvim/lua/plugins/colorscheme.lua) | ✓ Up to date |
+| **render-markdown.nvim** | `MeanderingProgrammer/render-markdown.nvim` | `d0eec75` (`v8.15.0`) | 2026-12-02 | [`lua/plugins/markdown.lua`](file:///home/georgek/.config/nvim/lua/plugins/markdown.lua#L3) | ✓ Updated to `v8.15.0` (LSP virtual-line window size fix, timer debounce) |
 | **mkdnflow.nvim** | `jakewvincent/mkdnflow.nvim` | `272148c` | 2026-07-03 | [`lua/plugins/markdown.lua`](file:///home/georgek/.config/nvim/lua/plugins/markdown.lua#L37) | Retained per user request |
 | **nvim-origami** | `chrisgrieser/nvim-origami` | `a137d35` | 2026-08-03 | [`lua/plugins/fold-origami.lua`](file:///home/georgek/.config/nvim/lua/plugins/fold-origami.lua) | ✓ Up to date |
-| **persistence.nvim** | `folke/persistence.nvim` | `b20b2a7` | 2025-10-28 | [`lua/plugins/session-manager.lua`](file:///home/georgek/.config/nvim/lua/plugins/session-manager.lua) | ✓ Project-linked sessions, multi-event auto-save (FocusLost, BufWritePost, DirChangedPre) |
-| **todo-picker** | `george-tk/todo-picker` | `9e48dc0` | 2026-07-22 | [`lua/plugins/todo.lua`](file:///home/georgek/.config/nvim/lua/plugins/todo.lua) | User custom plugin; added `ToDoLog` & `ToDoBoard` |
-| **sqmeow.nvim** | `2giosangmitom/sqmeow.nvim` | `fd28aa6` (`v3.3.0+`) | 2026-11-22 | [`lua/plugins/database.lua`](file:///home/georgek/.config/nvim/lua/plugins/database.lua) | ✓ Updated to `fd28aa6` (`sqmeow-core 3.3.0`); native ERD (`gE`), `1/N`, `ConnectionLost`, plus local Cell Inspector (`gi`), Visual Explain (`<leader>be`), DB Object Picker (`<leader>bf`), SQL Templates (`<leader>bt`) |
+| **persistence.nvim** | `folke/persistence.nvim` | `b20b2a7` | 2025-10-28 | [`lua/plugins/session-manager.lua`](file:///home/georgek/.config/nvim/lua/plugins/session-manager.lua) | ✓ Up to date |
+| **todo-picker** | `george-tk/todo-picker` | `9e48dc0` | 2026-07-22 | [`lua/plugins/todo.lua`](file:///home/georgek/.config/nvim/lua/plugins/todo.lua) | User custom plugin |
+| **sqmeow.nvim** | `2giosangmitom/sqmeow.nvim` | `c103447` (`v3.4.0+`) | 2026-12-07 | [`lua/plugins/database.lua`](file:///home/georgek/.config/nvim/lua/plugins/database.lua) | ✓ Updated to `c103447` (`v3.4.0` binary); native Explain (`<leader>be`), Cell Inspector (`gi`), `SqmeowConnectionChanged`; local `sql-objects.lua` kept until PR #157 merges |
 | **lazy.nvim** | `folke/lazy.nvim` | `306a055` | 2025-12-17 | [`init.lua`](file:///home/georgek/.config/nvim/init.lua) | Core plugin manager |
 | **plenary.nvim** | `nvim-lua/plenary.nvim` | `74b06c6` | 2026-04-10 | Dependency | Shared Lua library |
 | **nui.nvim** | `MunifTanjim/nui.nvim` | `10fc361` | 2026-08-21 | Dependency | UI components for sqmeow & snacks |
-| **nvim-web-devicons** | `nvim-tree/nvim-web-devicons` | `0dc0cfb` | 2026-11-06 | Dependency | Updated (opt-in filename prefix matching #658) |
+| **nvim-web-devicons** | `nvim-tree/nvim-web-devicons` | `55ded66` | 2026-12-04 | Dependency | ✓ Updated (`prefer_extension` option #659) |
 
 ---
 

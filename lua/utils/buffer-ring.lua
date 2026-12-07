@@ -49,8 +49,8 @@ function M.is_qualifying(buf)
     return false
   end
 
-  -- Never pull transient SQL inspector / explain plan buffers into the 4-slot ring
-  if vim.b[buf].is_sql_inspector or vim.bo[buf].filetype == 'sqmeow-explain' then
+  -- Never pull transient SQL explain plan buffers into the 4-slot ring
+  if vim.bo[buf].filetype == 'sqmeow-explain' then
     return false
   end
 

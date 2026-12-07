@@ -1,6 +1,5 @@
 return {
   'nickjvandyke/opencode.nvim',
-  version = '*', -- Latest stable release
   event = 'VeryLazy',
   dependencies = {
     'folke/snacks.nvim',
@@ -11,11 +10,9 @@ return {
 
     ---@type opencode.Opts
     vim.g.opencode_opts = {
-      -- Handle all permission/access requests natively in the OpenCode TUI panel
-      -- so back-to-back requests never split or collide between vim.ui.select and the panel.
       events = {
         permissions = {
-          enabled = false,
+          enabled = true,
         },
       },
       server = {
@@ -193,6 +190,65 @@ return {
       end
     end
 
+    local ok_srv, oc_server = pcall(require, 'opencode.server')
+    if ok_srv and oc_server and oc_server.resolve_session and not oc_server._autocreate_wrapped then
+      local orig_resolve = oc_server.resolve_session
+      oc_server._autocreate_wrapped = true
+      oc_server.resolve_session = function(self)
+        return orig_resolve(self):catch(function()
+          return self:request('/api/session', 'POST', { directory = vim.fn.getcwd() }):next(function(res)
+            local created = type(res) == 'table' and (res.data or res) or nil
+            if created and created.id then
+              return require('opencode.promise').resolve(created)
+            end
+            return require('opencode.promise').reject('Could not create an OpenCode session')
+          end)
+        end)
+      end
+    end
+
+    -- Toggle OpenCode agent between `plan` and `build` (works both before and after opening OpenCode)
+    local function toggle_opencode_agent()
+      local cfg_path = vim.fn.expand '~/.config/opencode/opencode.json'
+      local cfg = {}
+      local ok_read, lines = pcall(vim.fn.readfile, cfg_path)
+      if ok_read and lines and #lines > 0 then
+        local ok_dec, decoded = pcall(vim.json.decode, table.concat(lines, '\n'))
+        if ok_dec and type(decoded) == 'table' then
+          cfg = decoded
+        end
+      end
+
+      local current = (cfg.default_agent == 'plan') and 'plan' or 'build'
+      local next_agent = (current == 'plan') and 'build' or 'plan'
+      cfg.default_agent = next_agent
+
+      local ok_enc, encoded = pcall(vim.json.encode, cfg)
+      if ok_enc and encoded then
+        pcall(vim.fn.writefile, { encoded }, cfg_path)
+        pcall(vim.system, { 'opencode', 'reload' })
+      end
+
+      -- If an OpenCode TUI terminal is already running, send <Tab> to cycle its active agent too
+      local sent_to_tui = false
+      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buftype == 'terminal' then
+          local name = vim.api.nvim_buf_get_name(buf)
+          if vim.b[buf].panel_type == 'opencode' or name:lower():find 'opencode' then
+            local chan = vim.bo[buf].channel
+            if chan and chan > 0 and pcall(vim.api.nvim_chan_send, chan, '\t') then
+              sent_to_tui = true
+              break
+            end
+          end
+        end
+      end
+
+      local label = next_agent:sub(1, 1):upper() .. next_agent:sub(2)
+      local suffix = sent_to_tui and '' or ' (next session)'
+      vim.notify('OpenCode agent → ' .. label .. suffix, vim.log.levels.INFO, { title = 'OpenCode' })
+    end
+
     -- Open a Snacks picker of user prompts in the active OpenCode session to revert back N turns
     local function pick_undo_prompt()
       require('opencode.server.discovery')
@@ -223,7 +279,8 @@ return {
               end
             end
 
-            server:curl('/session/' .. session.id .. '/message', 'GET', nil, function(messages)
+            server:curl('/api/session/' .. session.id .. '/message', 'GET', nil, function(res)
+              local messages = (type(res) == 'table' and type(res.data) == 'table') and res.data or res
               if type(messages) ~= 'table' or #messages == 0 then
                 vim.notify('No prompts to undo in current session', vim.log.levels.INFO, { title = 'OpenCode' })
                 return
@@ -232,31 +289,42 @@ return {
               local revert_msg_id = session.revert and session.revert.messageID or nil
               local user_msgs = {}
               for _, msg in ipairs(messages) do
-                local info = msg.info
-                if info and revert_msg_id and info.id >= revert_msg_id then
+                -- OpenCode v2 returns flat message objects (`type = 'user', text = ...`); v1 nested under `info`/`parts`.
+                local is_v2 = (msg.info == nil and type(msg.type) == 'string')
+                local msg_id = is_v2 and msg.id or (msg.info and msg.info.id)
+                if msg_id and revert_msg_id and msg_id >= revert_msg_id then
                   break
                 end
-                if info and info.role == 'user' then
-                  local text_parts = {}
-                  for _, part in ipairs(msg.parts or {}) do
-                    if part.type == 'text' and not part.synthetic and type(part.text) == 'string' then
-                      local t = vim.trim(part.text)
-                      if t ~= '' then
-                        table.insert(text_parts, t)
+                local is_user = is_v2 and (msg.type == 'user') or (msg.info and msg.info.role == 'user')
+                if is_user then
+                  local full_text = ''
+                  if is_v2 then
+                    full_text = vim.trim(type(msg.text) == 'string' and msg.text or '')
+                  else
+                    local text_parts = {}
+                    for _, part in ipairs(msg.parts or {}) do
+                      if part.type == 'text' and not part.synthetic and type(part.text) == 'string' then
+                        local t = vim.trim(part.text)
+                        if t ~= '' then
+                          table.insert(text_parts, t)
+                        end
                       end
                     end
-                  end
-                  local full_text = table.concat(text_parts, '\n\n')
-                  if full_text == '' and info.summary and info.summary.title then
-                    full_text = info.summary.title
+                    full_text = table.concat(text_parts, '\n\n')
+                    if full_text == '' and msg.info and msg.info.summary and msg.info.summary.title then
+                      full_text = msg.info.summary.title
+                    end
                   end
                   if full_text ~= '' then
+                    local created = is_v2 and (msg.time and msg.time.created or 0)
+                      or (msg.info and msg.info.time and msg.info.time.created or 0)
+                    local diffs = (not is_v2 and msg.info and msg.info.summary and msg.info.summary.diffs) or {}
                     table.insert(user_msgs, {
-                      id = info.id,
-                      created = info.time and info.time.created or 0,
+                      id = msg_id,
+                      created = created,
                       full_text = full_text,
                       one_line = full_text:gsub('%s+', ' '),
-                      diffs = (info.summary and info.summary.diffs) or {},
+                      diffs = diffs,
                     })
                   end
                 end
@@ -325,7 +393,7 @@ return {
                   if not item or not item.message_id then
                     return
                   end
-                  server:curl('/session/' .. session.id .. '/revert', 'POST', { messageID = item.message_id }, function()
+                  server:curl('/api/session/' .. session.id .. '/revert', 'POST', { messageID = item.message_id }, function()
                     set_prompt_running(false)
                     vim.cmd 'checktime'
                     vim.notify(
@@ -393,21 +461,47 @@ return {
     vim.keymap.set({ 'n' }, '<leader>an', function()
       active_session_id = nil
       set_prompt_running(false)
-      require('opencode').command 'session.new'
+      require('opencode.server.discovery')
+        .get()
+        :next(function(server)
+          return server:request('/api/session', 'POST', { directory = vim.fn.getcwd() })
+        end)
+        :next(function(res)
+          local created = type(res) == 'table' and (res.data or res) or nil
+          if created and created.id then
+            active_session_id = created.id
+          end
+          RightPanel.open_opencode(true, { focus = false })
+          vim.notify('Started new OpenCode session', vim.log.levels.INFO, { title = 'OpenCode' })
+        end)
+        :catch(function(err)
+          if err then
+            vim.notify(tostring(err), vim.log.levels.ERROR, { title = 'OpenCode' })
+          end
+        end)
     end, { desc = 'New AI Session' })
 
     vim.keymap.set({ 'n' }, '<leader>ac', function()
-      require('opencode').command 'session.compact'
+      require('opencode').command('compact', '')
     end, { desc = 'Compact AI Session' })
 
     vim.keymap.set({ 'n' }, '<leader>ax', function()
       set_prompt_running(false)
-      require('opencode').command 'session.interrupt'
+      require('opencode.server.discovery')
+        .get()
+        :next(function(server)
+          return server:resolve_session():next(function(session)
+            return server:request('/api/session/' .. session.id .. '/abort', 'POST')
+          end)
+        end)
+        :catch(function(err)
+          if err then
+            vim.notify(tostring(err), vim.log.levels.ERROR, { title = 'OpenCode' })
+          end
+        end)
     end, { desc = 'Stop AI Generation' })
 
-    vim.keymap.set({ 'n' }, '<leader>at', function()
-      require('opencode').command 'agent.cycle'
-    end, { desc = 'Toggle AI Agent (Plan/Build)' })
+    vim.keymap.set({ 'n' }, '<leader>at', toggle_opencode_agent, { desc = 'Toggle AI Agent (Plan/Build)' })
 
     vim.keymap.set({ 'n', 'x' }, 'go', function()
       return require('opencode').operator '@this '
@@ -417,14 +511,6 @@ return {
       return require('opencode').operator '@this ' .. '_'
     end, { desc = 'Append Line to AI', expr = true })
 
-    vim.keymap.set({ 'n' }, '<S-C-u>', function()
-      require('opencode').command 'session.half.page.up'
-    end, { desc = 'Scroll AI Up' })
-
-    vim.keymap.set({ 'n' }, '<S-C-d>', function()
-      require('opencode').command 'session.half.page.down'
-    end, { desc = 'Scroll AI Down' })
-
     vim.keymap.set({ 'n', 't' }, '<C-.>', function()
       RightPanel.open_opencode()
     end, { desc = 'AI Panel' })
@@ -433,7 +519,9 @@ return {
     vim.api.nvim_create_autocmd('User', {
       group = vim.api.nvim_create_augroup('UserOpencodeEvents', { clear = true }),
       pattern = {
-        'OpencodeEvent:tui.command.execute',
+        'OpencodeEvent:session.execution.started',
+        'OpencodeEvent:session.execution.finished',
+        'OpencodeEvent:session.execution.failed',
         'OpencodeEvent:permission.asked',
         'OpencodeEvent:session.status',
         'OpencodeEvent:session.busy',
@@ -441,6 +529,7 @@ return {
         'OpencodeEvent:session.error',
         'OpencodeEvent:session.updated',
         'OpencodeEvent:message.updated',
+        'OpencodeEvent:global.disposed',
         'OpencodeEvent:server.instance.disposed',
       },
       callback = function(args)
@@ -449,33 +538,30 @@ return {
           return
         end
 
-        local props = event.properties or {}
-        local sid = props.sessionID
-          or (props.info and props.info.sessionID)
-          or (props.info and props.info.id and tostring(props.info.id):match '^ses_' and props.info.id)
+        local payload = event.data or event.properties or {}
+        local sid = payload.sessionID
+          or (payload.info and payload.info.sessionID)
+          or (payload.info and payload.info.id and tostring(payload.info.id):match '^ses_' and payload.info.id)
         if sid then
           active_session_id = sid
         end
 
         if event.type == 'permission.asked' then
           RightPanel.open_opencode(true, { focus = false })
-        elseif event.type == 'tui.command.execute' then
-          local cmd = props.command
-          if cmd == 'prompt.submit' then
-            set_prompt_running(true)
-            RightPanel.open_opencode(true, { focus = false })
-          elseif cmd == 'session.interrupt' or cmd == 'session.new' then
-            if cmd == 'session.new' then
-              active_session_id = nil
-            end
-            set_prompt_running(false)
-          end
-        elseif event.type == 'session.status' then
-          local st = props.status and props.status.type
-          set_prompt_running(st == 'busy')
-        elseif event.type == 'session.busy' then
+        elseif event.type == 'session.execution.started' or event.type == 'session.busy' then
           set_prompt_running(true)
-        elseif event.type == 'session.idle' or event.type == 'session.error' or event.type == 'server.instance.disposed' then
+          RightPanel.open_opencode(true, { focus = false })
+        elseif event.type == 'session.status' then
+          local st = payload.status and payload.status.type
+          set_prompt_running(st == 'busy' or st == 'retry')
+        elseif
+          event.type == 'session.execution.finished'
+          or event.type == 'session.execution.failed'
+          or event.type == 'session.idle'
+          or event.type == 'session.error'
+          or event.type == 'global.disposed'
+          or event.type == 'server.instance.disposed'
+        then
           set_prompt_running(false)
         end
       end,

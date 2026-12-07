@@ -23,9 +23,6 @@ return {
       'mason-org/mason-lspconfig.nvim',
       'WhoIsSethDaniel/mason-tool-installer.nvim',
 
-      -- LSP status UI (defer to first LSP attach to keep startup snappy)
-      { 'j-hui/fidget.nvim', opts = {}, event = 'LspAttach' },
-
       -- Blink is our completion client; we’ll use its capabilities
       'saghen/blink.cmp',
 
@@ -205,29 +202,6 @@ return {
           map('<leader>cs', function()
             Snacks.picker.lsp_symbols()
           end, 'Document Symbols')
-
-          -- Document highlight (CursorHold only, not in Insert)
-          if client.server_capabilities.documentHighlightProvider and small_file(bufnr) then
-            local aug = vim.api.nvim_create_augroup('lsp-doc-hl-' .. bufnr, { clear = true })
-            vim.api.nvim_create_autocmd('CursorHold', {
-              buffer = bufnr,
-              group = aug,
-              callback = vim.lsp.buf.document_highlight,
-            })
-            vim.api.nvim_create_autocmd({ 'CursorMoved', 'BufLeave' }, {
-              buffer = bufnr,
-              group = aug,
-              callback = vim.lsp.buf.clear_references,
-            })
-            vim.api.nvim_create_autocmd('LspDetach', {
-              buffer = bufnr,
-              group = aug,
-              callback = function()
-                vim.lsp.buf.clear_references()
-                pcall(vim.api.nvim_del_augroup_by_id, aug)
-              end,
-            })
-          end
         end,
       })
 

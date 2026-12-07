@@ -120,7 +120,79 @@ local function get_opencode_cmd()
       binary = 'opencode'
     end
   end
-  return binary .. ' --port --agent plan'
+  return binary .. ' --continue'
+end
+
+local function sync_opencode_global_config(agents_dir)
+  local oc_dir = vim.fn.expand '~/.config/opencode'
+  local cfg_path = oc_dir .. '/opencode.json'
+  local skills_dir = agents_dir .. '/skills'
+  local rule_paths = {
+    agents_dir .. '/rules/ponytail.md',
+    agents_dir .. '/rules/caveman.md',
+  }
+
+  local cfg = {}
+  local ok_read, lines = pcall(vim.fn.readfile, cfg_path)
+  if ok_read and lines and #lines > 0 then
+    local ok_dec, decoded = pcall(vim.json.decode, table.concat(lines, '\n'))
+    if ok_dec and type(decoded) == 'table' then
+      cfg = decoded
+    end
+  end
+
+  local changed = false
+  if cfg['$schema'] == nil then
+    cfg['$schema'] = 'https://opencode.ai/config.json'
+    changed = true
+  end
+  if cfg.default_agent == nil then
+    cfg.default_agent = 'plan'
+    changed = true
+  end
+
+  -- OpenCode v2 expects `skills = { paths = { ... } }` (not a flat array)
+  if type(cfg.skills) ~= 'table' or vim.islist(cfg.skills) then
+    cfg.skills = { paths = { skills_dir } }
+    changed = true
+  else
+    cfg.skills.paths = type(cfg.skills.paths) == 'table' and cfg.skills.paths or {}
+    local has_skills = false
+    for _, p in ipairs(cfg.skills.paths) do
+      if vim.fn.expand(p) == skills_dir then
+        has_skills = true
+        break
+      end
+    end
+    if not has_skills then
+      table.insert(cfg.skills.paths, skills_dir)
+      changed = true
+    end
+  end
+
+  cfg.instructions = type(cfg.instructions) == 'table' and cfg.instructions or {}
+  for _, rp in ipairs(rule_paths) do
+    local has_rule = false
+    for _, existing in ipairs(cfg.instructions) do
+      if vim.fn.expand(existing) == rp then
+        has_rule = true
+        break
+      end
+    end
+    if not has_rule then
+      table.insert(cfg.instructions, rp)
+      changed = true
+    end
+  end
+
+  if changed then
+    pcall(vim.fn.mkdir, oc_dir, 'p')
+    local ok_enc, encoded = pcall(vim.json.encode, cfg)
+    if ok_enc and encoded then
+      pcall(vim.fn.writefile, { encoded }, cfg_path)
+      pcall(vim.system, { 'opencode', 'reload' })
+    end
+  end
 end
 
 local function get_opencode_env()
@@ -128,9 +200,10 @@ local function get_opencode_env()
   if not (vim.uv or vim.loop).fs_stat(agents_dir) then
     return nil
   end
+  sync_opencode_global_config(agents_dir)
   return {
     OPENCODE_CONFIG_CONTENT = vim.json.encode {
-      skills = { agents_dir .. '/skills' },
+      skills = { paths = { agents_dir .. '/skills' } },
       instructions = {
         agents_dir .. '/rules/ponytail.md',
         agents_dir .. '/rules/caveman.md',
