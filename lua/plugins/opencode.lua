@@ -73,21 +73,6 @@ return {
       end
     end
 
-    -- Ensure pressing <CR> in `ask()` always submits the prompt (even if there is a trailing space)
-    local ok_ask, oc_ask = pcall(require, 'opencode.ui.ask')
-    if ok_ask and oc_ask and oc_ask.ask and not oc_ask._trim_wrapped then
-      local orig_ask = oc_ask.ask
-      oc_ask._trim_wrapped = true
-      oc_ask.ask = function(default, context)
-        return orig_ask(default, context):next(function(input)
-          if type(input) == 'string' then
-            input = input:gsub('%s+$', '')
-          end
-          return require('opencode.promise').resolve(input)
-        end)
-      end
-    end
-
     -- Advertise '@' and '/' as trigger characters on `opencode_ask_cmp`
     -- and serve recursive workspace file completions asynchronously when typing `./`
     local MAX_FILE_ITEMS = 2000

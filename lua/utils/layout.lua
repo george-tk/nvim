@@ -232,6 +232,14 @@ local function get_aws_pickers()
   return ok and pickers or nil
 end
 
+local function get_jira_pickers()
+  if not (Snacks and Snacks.picker and Snacks.picker.get) then
+    return nil
+  end
+  local ok, pickers = pcall(Snacks.picker.get, { source = 'jira_explorer' })
+  return ok and pickers or nil
+end
+
 local function win_belongs_to_pickers(win, cfg, pickers)
   if not pickers then
     return false
@@ -271,7 +279,11 @@ local function get_win_info(win)
   local is_snacks_ft = ft:match '^snacks_picker' ~= nil or ft:match '^snacks_layout' ~= nil
   local is_aws = (ptype == 'aws')
     or (is_snacks_ft and win_belongs_to_pickers(win, cfg, get_aws_pickers()))
+  local is_jira = (ptype == 'jira')
+    or (is_snacks_ft and win_belongs_to_pickers(win, cfg, get_jira_pickers()))
+    or (not is_float and ((ft == 'jira-board') or (bname:find('jira: ', 1, true) ~= nil) or (bname:find('jira edit: ', 1, true) ~= nil)))
   local is_explorer = not is_aws
+    and not is_jira
     and (
       (ptype == 'explorer')
       or (not is_float and is_snacks_ft)
@@ -299,7 +311,6 @@ local function get_win_info(win)
   local is_dockyard = not is_float
     and ((ptype == 'dockyard') or (ft == 'dockyard' or ft == 'dockyard-logs' or ft == 'dockyard-files' or ft == 'dockyard_popup'))
   local is_grugfar = not is_float and ((ptype == 'grugfar') or (ft == 'grug-far'))
-  local is_jira = not is_float and ((ptype == 'jira') or (ft == 'jira-board') or (bname:find('jira: ', 1, true) ~= nil) or (bname:find('jira edit: ', 1, true) ~= nil))
 
   -- Right panel zone takes absolute precedence over bottom terminal
   if is_explorer or is_aws or is_dbui or is_opencode or is_neogit or is_dockyard or is_grugfar or is_jira or zone == 'right' then
@@ -825,15 +836,27 @@ local function ensure_right_sidebar_precedence()
       end
     end
 
-    -- Keep Snacks Explorer & AWS Explorer child floats synced with the docked root width
-    for _, list_fn in ipairs { get_explorer_pickers, get_aws_pickers } do
+    -- Keep Snacks Explorer, AWS Explorer, and Jira Explorer child floats synced with the docked root width
+    for _, list_fn in ipairs { get_explorer_pickers, get_aws_pickers, get_jira_pickers } do
       local pickers = list_fn()
       if pickers then
         for _, p in ipairs(pickers) do
-          if p.layout and p.layout.update then
-            pcall(function()
-              p.layout:update()
-            end)
+          local root_win = p.layout and p.layout.root and p.layout.root.win
+          if p.layout and p.layout.update and root_win and vim.api.nvim_win_is_valid(root_win) then
+            local cur_w = vim.api.nvim_win_get_width(root_win)
+            local cur_h = vim.api.nvim_win_get_height(root_win)
+            local pbuf = p.preview and p.preview.win and p.preview.win.buf
+            local jira_busy = pbuf
+              and vim.api.nvim_buf_is_valid(pbuf)
+              and vim.b[pbuf].jira_editor ~= nil
+              and (vim.bo[pbuf].modified or vim.bo[pbuf].modifiable or vim.fn.mode():sub(1, 1) == 'i')
+            if not jira_busy and (p.layout._last_sync_w ~= cur_w or p.layout._last_sync_h ~= cur_h) then
+              p.layout._last_sync_w = cur_w
+              p.layout._last_sync_h = cur_h
+              pcall(function()
+                p.layout:update()
+              end)
+            end
           end
         end
       end
@@ -908,7 +931,7 @@ function RightPanel.close_all()
   -- Close Snacks File Explorer & AWS Explorer pickers if open
   -- Close child floats (preview, list, input) before `p:close()` closes the docked root split,
   -- preventing Neovim from briefly flashing orphaned floats at column 0 (left side).
-  for _, list_fn in ipairs { get_explorer_pickers, get_aws_pickers } do
+  for _, list_fn in ipairs { get_explorer_pickers, get_aws_pickers, get_jira_pickers } do
     local pickers = list_fn()
     if pickers and #pickers > 0 then
       for _, p in ipairs(pickers) do
@@ -1258,23 +1281,11 @@ local RIGHT_PANEL_OPENERS = {
   end,
 
   jira = function()
-    local ok_lazy, lazy = pcall(require, 'lazy')
-    if ok_lazy and lazy.load then
-      pcall(lazy.load, { plugins = { 'jira.nvim' } })
-    end
-    local ok_picker, jpicker = pcall(require, 'utils.jira-picker')
-    if not ok_picker then
-      vim.notify('jira.nvim picker utils not available', vim.log.levels.WARN, { title = 'Jira' })
-      return
-    end
-    jpicker.with_target_project(function(p)
-      local board = require 'jira.board'
-      if board.open_default_tab then
-        board.open_default_tab(p)
-      else
-        board.open(p)
-      end
+    focus_editor()
+    pcall(function()
+      require('lazy').load { plugins = { 'jira.nvim' } }
     end)
+    require('utils.jira-explorer').open()
   end,
 }
 

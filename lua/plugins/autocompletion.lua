@@ -92,6 +92,9 @@ return {
           show_on_keyword = true,
           show_on_trigger_character = true,
           show_on_blocked_trigger_characters = function()
+            if vim.b.jira_editor or vim.b.jira_composer then
+              return { '\n', '\t' }
+            end
             local ft = vim.bo.filetype
             if ft == 'sql' or ft == 'mysql' or ft == 'plsql' then
               return { '\n', '\t' }
@@ -102,7 +105,9 @@ return {
         },
         list = {
           selection = {
-            preselect = false,
+            preselect = function()
+              return vim.b.jira_editor ~= nil or vim.b.jira_composer == true
+            end,
             auto_insert = false,
           },
         },
@@ -117,9 +122,20 @@ return {
               kind_icon = {
                 ellipsis = false,
                 text = function(ctx)
+                  local custom = ctx.item and ctx.item.data and ctx.item.data.jira_icon
+                  if custom then
+                    return custom .. (ctx.icon_gap or ' ')
+                  end
                   lspkind_mod = lspkind_mod or require 'lspkind'
                   local icon = lspkind_mod.symbolic(ctx.kind, { mode = 'symbol' })
                   return (icon or '') .. (ctx.icon_gap or ' ')
+                end,
+                highlight = function(ctx)
+                  local custom_hl = ctx.item and ctx.item.data and ctx.item.data.jira_hl
+                  if custom_hl then
+                    return custom_hl
+                  end
+                  return ctx.kind_hl
                 end,
               },
             },
@@ -153,7 +169,9 @@ return {
       -- Sources: keep your defaults; load dictionary only for markdown via plugin ft above
       sources = {
         default = function()
-          if vim.bo.filetype == 'opencode_ask' then
+          if vim.b.jira_editor or vim.b.jira_composer then
+            return { 'jira_mentions' }
+          elseif vim.bo.filetype == 'opencode_ask' then
             return { 'lsp', 'buffer' }
           elseif vim.bo.filetype == 'sql' or vim.bo.filetype == 'mysql' or vim.bo.filetype == 'plsql' then
             return { 'sqmeow', 'sql_keywords', 'lsp', 'snippets', 'buffer' }
@@ -285,6 +303,14 @@ return {
             score_offset = 30,
           },
 
+          -- Jira `@` user mention autocomplete inside Jira comment/description composers
+          jira_mentions = {
+            name = 'Jira',
+            module = 'utils.jira-mentions-blink',
+            min_keyword_length = 0,
+            score_offset = 200,
+          },
+
           -- keep LazyDev provider
           lazydev = { module = 'lazydev.integrations.blink', score_offset = 100 },
 
@@ -388,6 +414,30 @@ return {
           ['<C-s>'] = { 'show_signature', 'hide_signature', 'fallback' },
         }
 
+        local jira_meta_cr = function(cmp)
+          if not vim.b.jira_editor then
+            return false
+          end
+          local line = vim.api.nvim_get_current_line()
+          if line:match '^Status:' or line:match '^Priority:' or line:match '^Assignee:' or line:match '^Parent:' or line:match '^Labels:' then
+            if cmp.is_visible() then
+              cmp.select_and_accept {
+                callback = function()
+                  vim.schedule(function()
+                    pcall(vim.cmd, 'stopinsert')
+                  end)
+                end,
+              }
+            else
+              vim.schedule(function()
+                pcall(vim.cmd, 'stopinsert')
+              end)
+            end
+            return true
+          end
+          return false
+        end
+
         if use_alt_nav then
           km['<M-j>'] = { 'show', 'select_next', 'fallback' }
           km['<M-k>'] = { 'show', 'select_prev', 'fallback' }
@@ -395,10 +445,11 @@ return {
           km['<M-h>'] = { 'hide', 'snippet_backward', 'fallback' }
           km['<Tab>'] = { 'snippet_forward', md_next_cell, 'fallback' }
           km['<S-Tab>'] = { 'snippet_backward', md_prev_cell, 'fallback' }
+          km['<CR>'] = { jira_meta_cr, 'fallback' }
         else
           km['<Tab>'] = { 'select_next', 'snippet_forward', md_next_cell, 'fallback' }
           km['<S-Tab>'] = { 'select_prev', 'snippet_backward', md_prev_cell, 'fallback' }
-          km['<CR>'] = { 'accept', 'fallback' }
+          km['<CR>'] = { jira_meta_cr, 'accept', 'fallback' }
         end
 
         return km

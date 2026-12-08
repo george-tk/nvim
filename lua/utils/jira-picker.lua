@@ -63,7 +63,7 @@ end
 
 --- Resolve HTTP auth curl config stdin for Jira REST API using jira.nvim auth
 ---@return string|nil auth_stdin, string|nil base_url, string|nil err
-local function get_request_auth()
+function M.get_request_auth()
   local ok_auth, auth_mod = pcall(require, 'jira.common.auth')
   if not ok_auth then
     return nil, nil, 'jira.nvim is not loaded'
@@ -92,6 +92,7 @@ local function get_request_auth()
   local escaped = auth_header:gsub('\\', '\\\\'):gsub('"', '\\"')
   return 'header = "' .. escaped .. '"\n', base, nil
 end
+local get_request_auth = M.get_request_auth
 
 local function non_nil(value)
   if value == vim.NIL or type(value) == 'userdata' then
@@ -312,15 +313,21 @@ local function to_board_issue(issue)
   local f = non_nil(issue.fields) or {}
   local status = non_nil(f.status)
   local parent = non_nil(f.parent)
+  local epic = non_nil(f.epic)
   local priority = non_nil(f.priority)
   local assignee = non_nil(f.assignee)
   local issuetype = non_nil(f.issuetype)
   local labels = non_nil(f.labels)
+  local parent_key = (parent and non_nil(parent.key)) or (epic and non_nil(epic.key)) or nil
+  local parent_summary = (parent and parent.fields and non_nil(parent.fields.summary))
+    or (epic and (non_nil(epic.name) or non_nil(epic.summary)))
+    or nil
   return {
     key = issue.key,
     summary = non_nil(f.summary) or '',
     status = (status and non_nil(status.name)) or 'Unknown',
-    parent = (parent and non_nil(parent.key)) or nil,
+    parent = parent_key,
+    parent_summary = parent_summary,
     priority = (priority and non_nil(priority.name)) or 'None',
     assignee = (assignee and (non_nil(assignee.displayName) or non_nil(assignee.name))) or 'Unassigned',
     time_spent = non_nil(f.timespent),
