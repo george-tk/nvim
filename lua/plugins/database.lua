@@ -208,8 +208,8 @@ return {
             _G.BottomPanel.toggle_active()
           end, { buffer = buf, silent = true, desc = 'Bottom Output' })
           vim.keymap.set('n', 'q', function()
-            if _G.RightPanel then
-              _G.RightPanel.close_all()
+            if _G.RightPanel and _G.RightPanel.close_and_focus_editor then
+              _G.RightPanel.close_and_focus_editor()
             else
               pcall(function()
                 require('sqmeow.api.view').close_drawer()

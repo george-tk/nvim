@@ -109,12 +109,8 @@ return {
 
         -- `q`: Close the Right Panel and focus the left Editor window
         vim.keymap.set('n', 'q', function()
-          if _G.RightPanel and _G.RightPanel.close_all then
-            _G.RightPanel.close_all()
-            local ed = _G.RightPanel.get_editor_win and _G.RightPanel.get_editor_win()
-            if ed and vim.api.nvim_win_is_valid(ed) then
-              vim.api.nvim_set_current_win(ed)
-            end
+          if _G.RightPanel and _G.RightPanel.close_and_focus_editor then
+            _G.RightPanel.close_and_focus_editor()
           else
             pcall(function()
               require('grug-far').get_instance(buf):close()

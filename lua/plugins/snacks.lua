@@ -45,56 +45,69 @@ return {
       end,
     })
   end,
-  opts = {
-    indent = {
+  opts = function(_, opts)
+    local use_alt_nav = vim.g.nav_mode == 'alt_hjkl'
+    local input_opts = { enabled = true }
+    if use_alt_nav then
+      input_opts.win = {
+        keys = {
+          i_confirm = { '<M-l>', { 'cmp_accept', 'confirm' }, mode = { 'i', 'n' } },
+          i_cancel = { '<M-h>', 'cancel', mode = { 'i', 'n' } },
+        },
+      }
+    end
+
+    return vim.tbl_deep_extend('force', opts or {}, {
       indent = {
-        enabled = false, -- disable regular indent guides
-      },
-      scope = {
-        cursor = false, -- use the line instead of cursor column (innermost scope on current line)
-      },
-    },
-    input = { enabled = true },
-    notifier = {
-      timeout = 1500,
-      width = { min = 24, max = 0.55 },
-      margin = { top = 0, right = 1, bottom = 1 },
-      top_down = false,
-      style = 'compact',
-      filter = function(notif)
-        local msg = type(notif) == 'table' and notif.msg or ''
-        if type(msg) == 'string' and (msg:find('^sqmeow: disconnected from ') or msg:find('^sqmeow: lost connection to ')) then
-          return false
-        end
-        if type(notif) == 'table' then
-          if notif.level == 'error' or notif.level == vim.log.levels.ERROR then
-            notif.timeout = math.max(notif.timeout or 0, 4000)
-          elseif notif.level == 'warn' or notif.level == vim.log.levels.WARN then
-            notif.timeout = math.max(notif.timeout or 0, 2500)
-          end
-        end
-        return true
-      end,
-    },
-    statuscolumn = { enabled = true, folds = { open = true } },
-    terminal = {
-      enabled = true,
-      win = {
-        position = 'bottom',
-        relative = 'editor',
-        height = 0.38,
-        wo = {
-          winbar = '',
-          winfixheight = true,
-          winfixbuf = true,
+        indent = {
+          enabled = false, -- disable regular indent guides
+        },
+        scope = {
+          cursor = false, -- use the line instead of cursor column (innermost scope on current line)
         },
       },
-    },
-    words = { enabled = true },
-    zen = {
-      -- Keep defaults: centers text, wraps, hides status line, line numbers, etc.
-    },
-  },
+      input = input_opts,
+      notifier = {
+        timeout = 1500,
+        width = { min = 24, max = 0.55 },
+        margin = { top = 0, right = 1, bottom = 1 },
+        top_down = false,
+        style = 'compact',
+        filter = function(notif)
+          local msg = type(notif) == 'table' and notif.msg or ''
+          if type(msg) == 'string' and (msg:find('^sqmeow: disconnected from ') or msg:find('^sqmeow: lost connection to ')) then
+            return false
+          end
+          if type(notif) == 'table' then
+            if notif.level == 'error' or notif.level == vim.log.levels.ERROR then
+              notif.timeout = math.max(notif.timeout or 0, 4000)
+            elseif notif.level == 'warn' or notif.level == vim.log.levels.WARN then
+              notif.timeout = math.max(notif.timeout or 0, 2500)
+            end
+          end
+          return true
+        end,
+      },
+      statuscolumn = { enabled = true, folds = { open = true } },
+      terminal = {
+        enabled = true,
+        win = {
+          position = 'bottom',
+          relative = 'editor',
+          height = 0.38,
+          wo = {
+            winbar = '',
+            winfixheight = true,
+            winfixbuf = true,
+          },
+        },
+      },
+      words = { enabled = true },
+      zen = {
+        -- Keep defaults: centers text, wraps, hides status line, line numbers, etc.
+      },
+    })
+  end,
   keys = {
     {
       '<leader>fN',

@@ -132,8 +132,10 @@ return {
 
     -- 1. Dock Jira Board into the Right Panel (large, non-wrapping split; no dimmed floating overlay)
     local function jira_panel_width()
-      local custom = _G.RightPanel and _G.RightPanel.custom_widths or {}
-      return custom['jira'] or math.max(96, math.floor(vim.o.columns * 0.55))
+      if _G.RightPanel and _G.RightPanel.get_width then
+        return _G.RightPanel.get_width 'jira'
+      end
+      return math.max(64, math.floor(vim.o.columns * 0.50))
     end
 
     local function ensure_jira_panel_win()
@@ -793,12 +795,8 @@ return {
         return { noremap = true, silent = true, nowait = true, buffer = buf, desc = 'Jira: ' .. desc }
       end
       vim.keymap.set('n', 'q', function()
-        if _G.RightPanel then
-          _G.RightPanel.close_all()
-          local ed = _G.RightPanel.get_editor_win and _G.RightPanel.get_editor_win()
-          if ed and vim.api.nvim_win_is_valid(ed) then
-            vim.api.nvim_set_current_win(ed)
-          end
+        if _G.RightPanel and _G.RightPanel.close_and_focus_editor then
+          _G.RightPanel.close_and_focus_editor()
         elseif bstate.win and vim.api.nvim_win_is_valid(bstate.win) then
           vim.api.nvim_win_close(bstate.win, true)
         end
@@ -1041,12 +1039,8 @@ return {
                 pcall(vim.api.nvim_buf_delete, buf, { force = true })
                 issue_state.buf = nil
                 issue_state.win = nil
-              elseif _G.RightPanel then
-                _G.RightPanel.close_all()
-                local ed = _G.RightPanel.get_editor_win and _G.RightPanel.get_editor_win()
-                if ed and vim.api.nvim_win_is_valid(ed) then
-                  vim.api.nvim_set_current_win(ed)
-                end
+              elseif _G.RightPanel and _G.RightPanel.close_and_focus_editor then
+                _G.RightPanel.close_and_focus_editor()
               end
             end
             for _, lhs in ipairs { 'q', 'h', '<Esc>' } do
@@ -1108,12 +1102,8 @@ return {
                 end
                 vim.api.nvim_set_current_win(target_win)
                 pcall(vim.api.nvim_buf_delete, buf, { force = true })
-              elseif _G.RightPanel then
-                _G.RightPanel.close_all()
-                local ed = _G.RightPanel.get_editor_win and _G.RightPanel.get_editor_win()
-                if ed and vim.api.nvim_win_is_valid(ed) then
-                  vim.api.nvim_set_current_win(ed)
-                end
+              elseif _G.RightPanel and _G.RightPanel.close_and_focus_editor then
+                _G.RightPanel.close_and_focus_editor()
               end
             end, {
               noremap = true,

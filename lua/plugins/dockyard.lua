@@ -356,8 +356,8 @@ return {
         vim.api.nvim_set_current_win(ed)
       end
 
-      local width = (_G.RightPanel and _G.RightPanel.custom_widths and _G.RightPanel.custom_widths['dockyard'])
-        or math.max(60, math.floor(vim.o.columns * 0.48))
+      local width = (_G.RightPanel and _G.RightPanel.get_width and _G.RightPanel.get_width 'dockyard')
+        or math.max(64, math.floor(vim.o.columns * 0.50))
       vim.cmd('botright ' .. width .. 'vsplit')
       ui_state.win_id = vim.api.nvim_get_current_win()
       vim.wo[ui_state.win_id].winfixbuf = false
@@ -383,12 +383,8 @@ return {
 
       keymaps.register_global(ui_state.buf_id, {
         close = function()
-          if _G.RightPanel and _G.RightPanel.close_all then
-            _G.RightPanel.close_all()
-            local editor_win = _G.RightPanel.get_editor_win and _G.RightPanel.get_editor_win()
-            if editor_win and vim.api.nvim_win_is_valid(editor_win) then
-              vim.api.nvim_set_current_win(editor_win)
-            end
+          if _G.RightPanel and _G.RightPanel.close_and_focus_editor then
+            _G.RightPanel.close_and_focus_editor()
           else
             ui.close()
           end
@@ -696,7 +692,8 @@ return {
           if ui_state.win_id and vim.api.nvim_win_is_valid(ui_state.win_id) then
             return vim.api.nvim_win_get_width(ui_state.win_id)
           end
-          return math.max(60, math.floor(vim.o.columns * 0.48))
+          return (_G.RightPanel and _G.RightPanel.get_width and _G.RightPanel.get_width 'dockyard')
+            or math.max(64, math.floor(vim.o.columns * 0.50))
         end,
       }
     end

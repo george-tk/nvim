@@ -326,7 +326,7 @@ return {
         },
       },
 
-      -- Cmdline completion: <M-h/j/k/l> nav & accept; <CR> always executes immediately
+      -- Cmdline completion: obeys vim.g.nav_mode ('classic' vs 'alt_hjkl')
       cmdline = {
         enabled = true,
         sources = { 'path', 'cmdline', 'buffer' },
@@ -334,64 +334,75 @@ return {
           menu = { auto_show = true },
           list = { selection = { preselect = false } },
         },
-        keymap = {
+        keymap = (vim.g.nav_mode == 'alt_hjkl')
+            and {
+              preset = 'none',
+              ['<M-j>'] = { 'select_next', 'fallback' },
+              ['<M-k>'] = { 'select_prev', 'fallback' },
+              ['<M-l>'] = { 'accept', 'fallback' },
+              ['<M-h>'] = { 'hide', 'fallback' },
+            }
+          or {
+            preset = 'none',
+            ['<Tab>'] = { 'select_next', 'fallback' },
+            ['<S-Tab>'] = { 'select_prev', 'fallback' },
+            ['<CR>'] = { 'accept', 'fallback' },
+            ['<C-e>'] = { 'hide', 'fallback' },
+          },
+      },
+
+      -- Insert-mode keymaps: obeys vim.g.nav_mode ('classic' vs 'alt_hjkl')
+      keymap = (function()
+        local use_alt_nav = vim.g.nav_mode == 'alt_hjkl'
+        local md_next_cell = function()
+          if in_markdown_table() then
+            vim.schedule(function()
+              vim.cmd 'MkdnTableNextCell'
+            end)
+            return true
+          end
+        end
+        local md_prev_cell = function()
+          if in_markdown_table() then
+            vim.schedule(function()
+              vim.cmd 'MkdnTablePrevCell'
+            end)
+            return true
+          end
+        end
+
+        local km = {
           preset = 'none',
-          ['<M-j>'] = { 'select_next', 'fallback' },
-          ['<M-k>'] = { 'select_prev', 'fallback' },
-          ['<M-l>'] = { 'accept', 'fallback' },
-          ['<M-h>'] = { 'hide', 'fallback' },
-        },
-      },
 
-      -- Insert-mode keymaps: <M-h/j/k/l> completion & snippets; frees <CR> and <Tab>
-      keymap = {
-        preset = 'none',
+          -- Show menu and/or docs on demand
+          ['<C-Space>'] = { 'show', 'show_documentation', 'hide_documentation' },
 
-        -- Show menu and/or docs on demand
-        ['<C-Space>'] = { 'show', 'show_documentation', 'hide_documentation' },
+          -- Hide
+          ['<C-e>'] = { 'hide', 'fallback' },
 
-        -- Hide
-        ['<C-e>'] = { 'hide', 'fallback' },
+          -- Scroll docs if open (unified with Normal mode <C-u>/<C-d>)
+          ['<C-u>'] = { 'scroll_documentation_up', 'fallback' },
+          ['<C-d>'] = { 'scroll_documentation_down', 'fallback' },
 
-        -- Home-row completion & snippet navigation (<M-h/j/k/l>)
-        ['<M-j>'] = { 'show', 'select_next', 'fallback' },
-        ['<M-k>'] = { 'show', 'select_prev', 'fallback' },
-        ['<M-l>'] = { 'select_and_accept', 'snippet_forward', 'fallback' },
-        ['<M-h>'] = { 'hide', 'snippet_backward', 'fallback' },
+          -- Signature help toggle (frees <C-k> for layout.navigate_up in Insert mode)
+          ['<C-s>'] = { 'show_signature', 'hide_signature', 'fallback' },
+        }
 
-        -- Tab: Snippet jumping -> Markdown Table -> Fallback (indent)
-        ['<Tab>'] = {
-          'snippet_forward',
-          function()
-            if in_markdown_table() then
-              vim.schedule(function()
-                vim.cmd 'MkdnTableNextCell'
-              end)
-              return true
-            end
-          end,
-          'fallback',
-        },
-        ['<S-Tab>'] = {
-          'snippet_backward',
-          function()
-            if in_markdown_table() then
-              vim.schedule(function()
-                vim.cmd 'MkdnTablePrevCell'
-              end)
-              return true
-            end
-          end,
-          'fallback',
-        },
+        if use_alt_nav then
+          km['<M-j>'] = { 'show', 'select_next', 'fallback' }
+          km['<M-k>'] = { 'show', 'select_prev', 'fallback' }
+          km['<M-l>'] = { 'select_and_accept', 'snippet_forward', 'fallback' }
+          km['<M-h>'] = { 'hide', 'snippet_backward', 'fallback' }
+          km['<Tab>'] = { 'snippet_forward', md_next_cell, 'fallback' }
+          km['<S-Tab>'] = { 'snippet_backward', md_prev_cell, 'fallback' }
+        else
+          km['<Tab>'] = { 'select_next', 'snippet_forward', md_next_cell, 'fallback' }
+          km['<S-Tab>'] = { 'select_prev', 'snippet_backward', md_prev_cell, 'fallback' }
+          km['<CR>'] = { 'accept', 'fallback' }
+        end
 
-        -- Scroll docs if open (unified with Normal mode <C-u>/<C-d>)
-        ['<C-u>'] = { 'scroll_documentation_up', 'fallback' },
-        ['<C-d>'] = { 'scroll_documentation_down', 'fallback' },
-
-        -- Signature help toggle (frees <C-k> for layout.navigate_up in Insert mode)
-        ['<C-s>'] = { 'show_signature', 'hide_signature', 'fallback' },
-      },
+        return km
+      end)(),
 
       -- Signature help (parameter hints) while inside function calls
       signature = {

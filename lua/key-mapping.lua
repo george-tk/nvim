@@ -576,34 +576,42 @@ vim.keymap.set({ 'n', 't', 'i' }, '<C-j>', function()
 end, { desc = 'Down / Bottom Output' })
 
 -------------------------------------------------------------------------------
--- Home-Row Insert & Cmdline Fallbacks (<M-h/j/k/l>)
+-- Home-Row Insert & Cmdline Fallbacks (only in 'alt_hjkl' nav_mode)
 -- (blink.cmp and snacks.picker take priority when menus/pickers are open)
 -------------------------------------------------------------------------------
 
-vim.keymap.set('i', '<M-h>', '<Left>', { desc = 'Move Left (Insert)' })
-vim.keymap.set('i', '<M-l>', '<Right>', { desc = 'Move Right (Insert)' })
-vim.keymap.set('c', '<M-h>', '<Left>', { desc = 'Move Left (Cmdline)' })
-vim.keymap.set('c', '<M-l>', '<CR>', { desc = 'Execute / Confirm (Cmdline)' })
-vim.keymap.set('c', '<M-j>', '<Down>', { desc = 'Next History (Cmdline)' })
-vim.keymap.set('c', '<M-k>', '<Up>', { desc = 'Prev History (Cmdline)' })
+local use_alt_nav = vim.g.nav_mode == 'alt_hjkl'
+
+if use_alt_nav then
+  vim.keymap.set('i', '<M-h>', '<Left>', { desc = 'Move Left (Insert)' })
+  vim.keymap.set('i', '<M-l>', '<Right>', { desc = 'Move Right (Insert)' })
+  vim.keymap.set('c', '<M-h>', '<Left>', { desc = 'Move Left (Cmdline)' })
+  vim.keymap.set('c', '<M-l>', '<CR>', { desc = 'Execute / Confirm (Cmdline)' })
+  vim.keymap.set('c', '<M-j>', '<Down>', { desc = 'Next History (Cmdline)' })
+  vim.keymap.set('c', '<M-k>', '<Up>', { desc = 'Prev History (Cmdline)' })
+end
 
 -------------------------------------------------------------------------------
--- Window Resizing (<M-H/J/K/L> & <C-w>=)
+-- Window Resizing (<M-h/j/k/l> in 'classic', <M-H/J/K/L> in 'alt_hjkl', & <C-w>=)
 -------------------------------------------------------------------------------
 
 vim.keymap.set('n', '<C-w>=', function()
   get_layout().reset_window_layout()
 end, { desc = 'Reset Default Window Layout' })
 
-vim.keymap.set({ 'n', 'i', 't' }, '<M-H>', function()
+local resize_keys = use_alt_nav
+  and { left = '<M-H>', right = '<M-L>', up = '<M-K>', down = '<M-J>' }
+  or { left = '<M-h>', right = '<M-l>', up = '<M-k>', down = '<M-j>' }
+
+vim.keymap.set({ 'n', 'i', 't' }, resize_keys.left, function()
   get_layout().resize_width(-3)
 end, { desc = 'Resize Width / Expand Explorer' })
-vim.keymap.set({ 'n', 'i', 't' }, '<M-L>', function()
+vim.keymap.set({ 'n', 'i', 't' }, resize_keys.right, function()
   get_layout().resize_width(3)
 end, { desc = 'Resize Width / Shrink Explorer' })
-vim.keymap.set({ 'n', 'i', 't' }, '<M-K>', function()
+vim.keymap.set({ 'n', 'i', 't' }, resize_keys.up, function()
   get_layout().resize_height(2)
 end, { desc = 'Expand Bottom Height +2' })
-vim.keymap.set({ 'n', 'i', 't' }, '<M-J>', function()
+vim.keymap.set({ 'n', 'i', 't' }, resize_keys.down, function()
   get_layout().resize_height(-2)
 end, { desc = 'Shrink Bottom Height -2' })

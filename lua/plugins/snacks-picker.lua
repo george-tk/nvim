@@ -67,54 +67,101 @@ return {
       callback = setup_picker_jump_protection,
     })
   end,
-  opts = {
-    picker = {
-      enabled = true,
-      win = {
-        input = {
-          keys = {
-            ['<M-j>'] = { 'list_down', mode = { 'i', 'n' } },
-            ['<M-k>'] = { 'list_up', mode = { 'i', 'n' } },
-            ['<M-l>'] = { 'confirm', mode = { 'i', 'n' } },
-            ['<M-h>'] = { 'cancel', mode = { 'i', 'n' } },
-            ['<M-o>'] = { 'opencode_send', mode = { 'i', 'n' }, desc = 'Send to OpenCode' },
-            ['<c-u>'] = { 'preview_scroll_up', mode = { 'i', 'n' } },
-            ['<c-d>'] = { 'preview_scroll_down', mode = { 'i', 'n' } },
-            ['<c-j>'] = false,
-            ['<c-k>'] = false,
+  opts = function(_, opts)
+    local use_alt_nav = vim.g.nav_mode == 'alt_hjkl'
+
+    local input_keys = {
+      ['<M-o>'] = { 'opencode_send', mode = { 'i', 'n' }, desc = 'Send to OpenCode' },
+      ['<c-u>'] = { 'preview_scroll_up', mode = { 'i', 'n' } },
+      ['<c-d>'] = { 'preview_scroll_down', mode = { 'i', 'n' } },
+      ['<c-j>'] = false,
+      ['<c-k>'] = false,
+    }
+    local list_keys = {
+      ['<M-o>'] = { 'opencode_send', mode = { 'n', 'x' }, desc = 'Send to OpenCode' },
+      ['<c-u>'] = { 'preview_scroll_up', mode = { 'n', 'x' } },
+      ['<c-d>'] = { 'preview_scroll_down', mode = { 'n', 'x' } },
+      ['<c-j>'] = false,
+      ['<c-k>'] = false,
+    }
+
+    if use_alt_nav then
+      input_keys['<M-j>'] = { 'list_down', mode = { 'i', 'n' } }
+      input_keys['<M-k>'] = { 'list_up', mode = { 'i', 'n' } }
+      input_keys['<M-l>'] = { 'confirm', mode = { 'i', 'n' } }
+      input_keys['<M-h>'] = { 'cancel', mode = { 'i', 'n' } }
+      list_keys['<M-j>'] = { 'list_down', mode = { 'n', 'x' } }
+      list_keys['<M-k>'] = { 'list_up', mode = { 'n', 'x' } }
+      list_keys['<M-l>'] = { 'confirm', mode = { 'n', 'x' } }
+      list_keys['<M-h>'] = { 'cancel', mode = { 'n', 'x' } }
+    else
+      input_keys['<Tab>'] = { 'list_down', mode = { 'i', 'n' } }
+      input_keys['<S-Tab>'] = { 'list_up', mode = { 'i', 'n' } }
+      input_keys['<C-x>'] = { 'select_and_next', mode = { 'i', 'n' } }
+      list_keys['<Tab>'] = { 'list_down', mode = { 'n', 'x' } }
+      list_keys['<S-Tab>'] = { 'list_up', mode = { 'n', 'x' } }
+      list_keys['<C-x>'] = { 'select_and_next', mode = { 'n', 'x' } }
+    end
+
+    local resize_left = use_alt_nav and '<M-H>' or '<M-h>'
+    local resize_right = use_alt_nav and '<M-L>' or '<M-l>'
+    local expand_panel = function()
+      if _G.smart_resize_width then
+        _G.smart_resize_width(-3)
+      end
+    end
+    local shrink_panel = function()
+      if _G.smart_resize_width then
+        _G.smart_resize_width(3)
+      end
+    end
+
+    local aws_input_keys = {
+      [resize_left] = { expand_panel, mode = { 'i', 'n' }, desc = 'Expand AWS Explorer' },
+      [resize_right] = { shrink_panel, mode = { 'i', 'n' }, desc = 'Shrink AWS Explorer' },
+    }
+    local aws_list_keys = {
+      [resize_left] = { expand_panel, mode = { 'n' }, desc = 'Expand AWS Explorer' },
+      [resize_right] = { shrink_panel, mode = { 'n' }, desc = 'Shrink AWS Explorer' },
+    }
+    if not use_alt_nav then
+      aws_input_keys['<M-j>'] = false
+      aws_input_keys['<M-k>'] = false
+      aws_list_keys['<M-j>'] = false
+      aws_list_keys['<M-k>'] = false
+    end
+
+    return vim.tbl_deep_extend('force', opts or {}, {
+      picker = {
+        enabled = true,
+        win = {
+          input = { keys = input_keys },
+          list = { keys = list_keys },
+        },
+        actions = {
+          opencode_send = function(picker)
+            local items = vim.tbl_map(function(item)
+              return item.file and require('opencode').format { path = item.file, from = item.pos, to = item.end_pos } or item.text
+            end, picker:selected { fallback = true })
+            picker:close()
+            if #items > 0 then
+              require('opencode').prompt(table.concat(items, ', ') .. ' ')
+            end
+          end,
+        },
+        sources = {
+          files = { hidden = true, ignored = false },
+          grep = { hidden = true, ignored = false },
+          aws_explorer = {
+            win = {
+              input = { keys = aws_input_keys },
+              list = { keys = aws_list_keys },
+            },
           },
         },
-        list = {
-          keys = {
-            ['<M-j>'] = { 'list_down', mode = { 'n', 'x' } },
-            ['<M-k>'] = { 'list_up', mode = { 'n', 'x' } },
-            ['<M-l>'] = { 'confirm', mode = { 'n', 'x' } },
-            ['<M-h>'] = { 'cancel', mode = { 'n', 'x' } },
-            ['<M-o>'] = { 'opencode_send', mode = { 'n', 'x' }, desc = 'Send to OpenCode' },
-            ['<c-u>'] = { 'preview_scroll_up', mode = { 'n', 'x' } },
-            ['<c-d>'] = { 'preview_scroll_down', mode = { 'n', 'x' } },
-            ['<c-j>'] = false,
-            ['<c-k>'] = false,
-          },
-        },
       },
-      actions = {
-        opencode_send = function(picker)
-          local items = vim.tbl_map(function(item)
-            return item.file and require('opencode').format { path = item.file, from = item.pos, to = item.end_pos } or item.text
-          end, picker:selected { fallback = true })
-          picker:close()
-          if #items > 0 then
-            require('opencode').prompt(table.concat(items, ', ') .. ' ')
-          end
-        end,
-      },
-      sources = {
-        files = { hidden = true, ignored = false },
-        grep = { hidden = true, ignored = false },
-      },
-    },
-  },
+    })
+  end,
   keys = {
     -- Find Files
     {

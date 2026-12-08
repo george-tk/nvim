@@ -28,6 +28,13 @@ vim.g.right_panels = {
   'aws',
 }
 
+-- Navigation & window-resize preset (restart Neovim after changing):
+--   'classic'  -> <Tab>/<S-Tab> select, <CR> confirms, <C-x> multi-select, <M-h/j/k/l> resizes windows
+--   'alt_hjkl' -> <M-h/j/k/l> selects & confirms, <M-H/J/K/L> resizes windows
+if vim.g.nav_mode == nil then
+  vim.g.nav_mode = 'classic'
+end
+
 if vim.g.vscode then
   vim.keymap.set('n', '<Esc>', '<cmd>nohlsearch<CR>')
 else

@@ -435,13 +435,24 @@ end
 
 local DEFAULT_RIGHT_PANEL_ORDER = { 'explorer', 'dbui', 'opencode', 'neogit', 'dockyard', 'grugfar', 'jira', 'aws' }
 
+local RIGHT_NARROW_WIDTH = 35
+local RIGHT_WIDE_MIN = 64
+local RIGHT_WIDE_RATIO = 0.50
+local BOTTOM_HEIGHT_RATIO = 0.38
+
+local function narrow_panel_width()
+  return RIGHT_NARROW_WIDTH
+end
+
+local function wide_panel_width()
+  return math.max(RIGHT_WIDE_MIN, math.floor(vim.o.columns * RIGHT_WIDE_RATIO))
+end
+
 local RIGHT_PANELS = {
   explorer = {
     info_key = 'is_explorer',
     label = '󰙅',
-    default_width = function()
-      return 35
-    end,
+    default_width = narrow_panel_width,
     winfixbuf = true,
   },
   aws = {
@@ -452,16 +463,14 @@ local RIGHT_PANELS = {
       if ok and drawer.target_width then
         return drawer.target_width()
       end
-      return 38
+      return RIGHT_NARROW_WIDTH
     end,
     winfixbuf = true,
   },
   dbui = {
     info_key = 'is_dbui',
     label = '󰆼',
-    default_width = function()
-      return 35
-    end,
+    default_width = narrow_panel_width,
     winfixbuf = true,
   },
   opencode = {
@@ -470,17 +479,13 @@ local RIGHT_PANELS = {
     is_running = function()
       return _G.OpencodePromptRunning == true
     end,
-    default_width = function()
-      return math.max(45, math.floor(vim.o.columns * 0.38))
-    end,
+    default_width = wide_panel_width,
     winfixbuf = true,
   },
   neogit = {
     info_key = 'is_neogit',
     label = '󰊢',
-    default_width = function()
-      return math.max(60, math.floor(vim.o.columns * 0.48))
-    end,
+    default_width = wide_panel_width,
     winfixbuf = false,
     wrap = true,
     ensure_on_focus = true,
@@ -488,18 +493,14 @@ local RIGHT_PANELS = {
   dockyard = {
     info_key = 'is_dockyard',
     label = '󰡨',
-    default_width = function()
-      return math.max(60, math.floor(vim.o.columns * 0.48))
-    end,
+    default_width = wide_panel_width,
     winfixbuf = false,
     ensure_on_focus = true,
   },
   grugfar = {
     info_key = 'is_grugfar',
     label = '󰛔',
-    default_width = function()
-      return math.max(56, math.floor(vim.o.columns * 0.45))
-    end,
+    default_width = wide_panel_width,
     winfixbuf = false,
     wrap = true,
     ensure_on_focus = true,
@@ -507,12 +508,22 @@ local RIGHT_PANELS = {
   jira = {
     info_key = 'is_jira',
     label = '',
-    default_width = function()
-      return math.max(96, math.floor(vim.o.columns * 0.55))
-    end,
+    default_width = wide_panel_width,
     winfixbuf = false,
   },
 }
+
+function RightPanel.get_width(mode)
+  local spec = RIGHT_PANELS[mode]
+  local custom = RightPanel.custom_widths or {}
+  if custom[mode] then
+    return custom[mode]
+  end
+  if spec and spec.default_width then
+    return spec.default_width()
+  end
+  return RIGHT_NARROW_WIDTH
+end
 
 local function get_right_panel_order()
   local configured = type(vim.g.right_panels) == 'table' and vim.g.right_panels or DEFAULT_RIGHT_PANEL_ORDER
@@ -796,9 +807,7 @@ local function ensure_right_sidebar_precedence()
         end
       end
       local mode = get_right_panel_mode(get_win_info(r_win)) or 'explorer'
-      local spec = RIGHT_PANELS[mode]
-      local custom = RightPanel.custom_widths or {}
-      local width = custom[mode] or spec.default_width()
+      local width = RightPanel.get_width(mode)
       if vim.api.nvim_win_get_width(r_win) ~= width then
         vim.cmd('vertical resize ' .. width)
       end
@@ -837,7 +846,7 @@ local function reset_window_layout()
   if vim.t.diffview_view_initialized then
     return
   end
-  local default_bot_height = math.floor(vim.o.lines * 0.38)
+  local default_bot_height = math.floor(vim.o.lines * BOTTOM_HEIGHT_RATIO)
 
   RightPanel.custom_widths = {}
   RightPanel.has_custom_editor_widths = false
@@ -1072,7 +1081,7 @@ local RIGHT_PANEL_OPENERS = {
   explorer = function()
     focus_editor()
     ensure_explorer_git_ready()
-    local width_opt = (RightPanel.custom_widths and RightPanel.custom_widths['explorer']) or 35
+    local width_opt = RightPanel.get_width 'explorer'
     if Snacks and Snacks.explorer then
       Snacks.explorer {
         hidden = true,
@@ -1111,7 +1120,7 @@ local RIGHT_PANEL_OPENERS = {
   opencode = function(opts)
     local focus = not (opts and opts.focus == false)
     local ed = focus_editor()
-    local width_opt = (RightPanel.custom_widths and RightPanel.custom_widths['opencode']) or 0.38
+    local width_opt = RightPanel.get_width 'opencode'
     local term = nil
     if Snacks and Snacks.terminal and Snacks.terminal.get then
       term = Snacks.terminal.get(get_opencode_cmd(), {
@@ -1322,6 +1331,11 @@ local function open_right_panel(mode, no_toggle, extra)
   RightPanel.close_all()
   RightPanel.active_mode = mode
   RIGHT_PANEL_OPENERS[mode](extra)
+end
+
+function RightPanel.close_and_focus_editor()
+  RightPanel.close_all()
+  focus_editor()
 end
 
 function RightPanel.open_explorer(no_toggle)
@@ -1537,7 +1551,7 @@ function BottomPanel.open_terminal(count, no_toggle)
   end
 
   local single_ed = get_single_editor_column_bottom_win()
-  local target_height = BottomPanel.custom_height or math.floor(vim.o.lines * 0.38)
+  local target_height = BottomPanel.custom_height or math.floor(vim.o.lines * BOTTOM_HEIGHT_RATIO)
   local ed = single_ed or get_editor_win()
   if ed and vim.api.nvim_win_is_valid(ed) then
     vim.api.nvim_set_current_win(ed)
@@ -1630,7 +1644,7 @@ function BottomPanel.split_terminal(count)
       win = {
         position = 'bottom',
         relative = 'editor',
-        height = BottomPanel.custom_height or 0.38,
+        height = BottomPanel.custom_height or BOTTOM_HEIGHT_RATIO,
         wo = {
           winbar = '',
           winfixheight = true,
@@ -1688,7 +1702,7 @@ function BottomPanel.open_cmd_terminal(cmd, opts)
   end
 
   local single_ed = get_single_editor_column_bottom_win()
-  local target_height = BottomPanel.custom_height or math.floor(vim.o.lines * 0.38)
+  local target_height = BottomPanel.custom_height or math.floor(vim.o.lines * BOTTOM_HEIGHT_RATIO)
   local ed = single_ed or get_editor_win()
   if ed and vim.api.nvim_win_is_valid(ed) then
     vim.api.nvim_set_current_win(ed)
@@ -1828,7 +1842,7 @@ function BottomPanel.open_dbout(no_toggle)
     vim.api.nvim_set_current_win(ed)
   end
 
-  local results_height = BottomPanel.custom_height or math.floor(vim.o.lines * 0.35)
+  local results_height = BottomPanel.custom_height or math.floor(vim.o.lines * BOTTOM_HEIGHT_RATIO)
   if single_ed then
     vim.cmd('belowright ' .. results_height .. 'split')
   else
@@ -1863,7 +1877,7 @@ function BottomPanel.open_qf(no_toggle)
     vim.api.nvim_set_current_win(ed)
   end
 
-  local qf_height = BottomPanel.custom_height or math.floor(vim.o.lines * 0.35)
+  local qf_height = BottomPanel.custom_height or math.floor(vim.o.lines * BOTTOM_HEIGHT_RATIO)
   if single_ed then
     vim.cmd('belowright copen ' .. qf_height)
   else
