@@ -146,7 +146,7 @@ local function ensure_highlights()
     JiraColumnHeader = { fg = '#9399b2', bold = true, default = true },
     JiraColumnHeaderActive = { fg = '#89b4fa', bold = true, default = true },
     JiraProgressBar = { fg = '#a6e3a1', default = true },
-    JiraBlockGuide = { fg = '#45475a', default = true },
+    JiraBarEmpty = { fg = '#45475a', default = true },
     JiraBranchTitle = { fg = '#b4befe', bold = true, default = true },
     JiraFieldLabel = { fg = '#9399b2', bold = true, default = true },
     JiraEpicKey = { fg = '#cba6f7', bold = true, default = true },
@@ -316,13 +316,13 @@ local function priority_icon_and_label(prio)
   return '', '-'
 end
 
-local function render_progress_bar(done, total, bar_width)
-  bar_width = bar_width or 8
+local function render_progress_bar(done, total, max_width)
+  local bar_width = math.max(1, math.min(total or 0, max_width or 12))
   local filled = 0
   if total and total > 0 then
     filled = math.min(bar_width, math.max(0, math.floor((done / total) * bar_width + 0.5)))
   end
-  return ('▰'):rep(filled), ('▱'):rep(bar_width - filled)
+  return ('━'):rep(filled), ('─'):rep(bar_width - filled)
 end
 
 local function days_since(iso)
@@ -998,7 +998,7 @@ local function get_list_metrics(picker)
   local win_w = vim.api.nvim_win_get_width(lwin)
   local info = vim.fn.getwininfo(lwin)[1]
   local textoff = (info and info.textoff) or 0
-  return math.max(40, win_w - textoff), textoff
+  return math.max(40, win_w - textoff - 2), textoff
 end
 
 function M.format_column_header(widths, sort_state, textoff)
@@ -2772,7 +2772,7 @@ function M.format_picker_item(item, picker)
     local right_w = 0
     local bar_filled, bar_empty, ratio_str
     if item.show_progress then
-      bar_filled, bar_empty = render_progress_bar(item.done_count or 0, item.total_count or 0, 8)
+      bar_filled, bar_empty = render_progress_bar(item.done_count or 0, item.total_count or 0, 12)
       ratio_str = ('  %d/%d'):format(item.done_count or 0, item.total_count or 0)
       right_w = vim.fn.strdisplaywidth(bar_filled .. bar_empty .. ratio_str)
     end
@@ -2811,7 +2811,7 @@ function M.format_picker_item(item, picker)
         table.insert(left_chunks, { bar_filled, 'JiraProgressBar' })
       end
       if bar_empty ~= '' then
-        table.insert(left_chunks, { bar_empty, 'LineNr' })
+        table.insert(left_chunks, { bar_empty, 'JiraBarEmpty' })
       end
       table.insert(left_chunks, { ratio_str, 'Comment' })
     end
@@ -2823,7 +2823,7 @@ function M.format_picker_item(item, picker)
   local gap = (' '):rep(COL_GAP)
 
   local depth = item.depth or 1
-  local guide = item.in_group and '   │ ' or '  '
+  local guide = item.in_group and '     ' or '  '
   local sub_indent = ('  '):rep(math.max(0, depth - 1))
   local chev = item.has_children and (item.expanded and ' ' or ' ') or ''
   local icon, icon_hl = issue_type_icon(item.type)
@@ -2849,14 +2849,9 @@ function M.format_picker_item(item, picker)
   local status_inner = pad_cell(item.status or 'Unknown', math.max(1, status_w - 2), 'left')
   local status_cell = ' ' .. status_inner .. ' '
 
-  local ret = {}
-  if item.in_group then
-    table.insert(ret, { '   ', 'Normal' })
-    table.insert(ret, { '│', 'JiraBlockGuide' })
-    table.insert(ret, { ' ' .. sub_indent .. chev, 'Comment' })
-  else
-    table.insert(ret, { guide .. sub_indent .. chev, 'Comment' })
-  end
+  local ret = {
+    { guide .. sub_indent .. chev, 'Comment' },
+  }
   table.insert(ret, { icon .. ' ', icon_hl })
   table.insert(ret, { key .. ' ', depth == 1 and 'Title' or 'LineNr' })
   if sum_budget > 0 then
