@@ -65,7 +65,7 @@ git -C ~/.local/share/nvim/lazy/<plugin_dir> log <BASELINE_COMMIT>..origin/HEAD 
 | **nvim-origami** | `chrisgrieser/nvim-origami` | `a137d35` | 2026-08-03 | [`lua/plugins/fold-origami.lua`](file:///home/georgek/.config/nvim/lua/plugins/fold-origami.lua) | ✓ Up to date |
 | **persistence.nvim** | `folke/persistence.nvim` | `b20b2a7` | 2025-10-28 | [`lua/plugins/session-manager.lua`](file:///home/georgek/.config/nvim/lua/plugins/session-manager.lua) | ✓ Up to date |
 | **todo-picker** | `george-tk/todo-picker` | `9e48dc0` | 2026-07-22 | [`lua/plugins/todo.lua`](file:///home/georgek/.config/nvim/lua/plugins/todo.lua) | User custom plugin |
-| **sqmeow.nvim** | `2giosangmitom/sqmeow.nvim` | `c103447` (`v3.4.0+`) | 2026-12-07 | [`lua/plugins/database.lua`](file:///home/georgek/.config/nvim/lua/plugins/database.lua) | ✓ Updated to `c103447` (`v3.4.0` binary); native Explain (`<leader>be`), Cell Inspector (`gi`), `SqmeowConnectionChanged`; local `sql-objects.lua` kept until PR #157 merges |
+| **sqmeow.nvim** | `2giosangmitom/sqmeow.nvim` | `c862690` (`v3.4.0+`) | 2026-12-10 | [`lua/plugins/database.lua`](file:///home/georgek/.config/nvim/lua/plugins/database.lua) | ✓ Updated to `c862690` (PR #157 merged); native Object Picker (`<leader>bf` / `F`) & SQL Templates (`<leader>bt` / `T`), Explain (`<leader>be`), Cell Inspector (`gi`); retired `lua/utils/sql-objects.lua` |
 | **lazy.nvim** | `folke/lazy.nvim` | `306a055` | 2025-12-17 | [`init.lua`](file:///home/georgek/.config/nvim/init.lua) | Core plugin manager |
 | **plenary.nvim** | `nvim-lua/plenary.nvim` | `74b06c6` | 2026-04-10 | Dependency | Shared Lua library |
 | **nui.nvim** | `MunifTanjim/nui.nvim` | `10fc361` | 2026-08-21 | Dependency | UI components for sqmeow & snacks |
@@ -398,7 +398,7 @@ Hardened the layout engine in [`lua/key-mapping.lua`](file:///home/georgek/.conf
 - **Uniform Keymap Conventions** ([`lua/plugins/which-key.lua`](file:///home/georgek/.config/nvim/lua/plugins/which-key.lua), [`lua/plugins/database.lua`](file:///home/georgek/.config/nvim/lua/plugins/database.lua), [`lua/plugins/jira.lua`](file:///home/georgek/.config/nvim/lua/plugins/jira.lua)):
   - **Double-tap = Panel**: `<leader>bb`, `<leader>gg`, `<leader>jj`, `<leader>TT`, `<leader>DD`.
   - **`n` = New / `f` = Find / Shift = Secondary or Destructive**: Database `<leader>bf` (Find Objects), `<leader>be` (Visual Explain), `<leader>bt` (SQL Templates), `<leader>bn` (New Scratchpad), `<leader>bo`/`<leader>bO` (Output / Float Output), `<leader>br` (Run Whole Buffer; `<CR>` runs statement/selection), `<leader>bA`/`<leader>bD` (Add/Delete DB); Jira `<leader>jn` (New Local Ticket) / `<leader>jN` (New Jira Issue).
-  - **Insert-mode safe `Snacks.picker` actions**: All custom pickers (`sql-objects.lua`, `jira-picker.lua`) register handlers under `actions = { ... }` and bind `<M-*>` / `<C-*>` in Insert+Normal mode alongside Normal-mode single-letter keys.
+  - **Insert-mode safe `Snacks.picker` actions**: All custom pickers (`jira-picker.lua`) register handlers under `actions = { ... }` and bind `<M-*>` / `<C-*>` in Insert+Normal mode alongside Normal-mode single-letter keys.
 
 ---
 

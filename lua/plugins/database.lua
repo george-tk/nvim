@@ -311,7 +311,10 @@ return {
       {
         '<leader>bf',
         function()
-          require('utils.sql-objects').pick_objects()
+          local started, err = require('sqmeow.api.view').find()
+          if not started and err then
+            vim.notify(err, vim.log.levels.WARN, { title = 'Sqmeow' })
+          end
         end,
         desc = 'Find DB Tables & Columns',
       },
@@ -332,7 +335,10 @@ return {
       {
         '<leader>bt',
         function()
-          require('utils.sql-objects').pick_template()
+          local started, err = require('sqmeow.api.view').template()
+          if not started and err then
+            vim.notify(err, vim.log.levels.WARN, { title = 'Sqmeow' })
+          end
         end,
         desc = 'SQL Query Templates',
       },
