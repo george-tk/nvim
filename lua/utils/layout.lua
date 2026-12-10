@@ -1165,16 +1165,18 @@ local RIGHT_PANEL_OPENERS = {
       })
     end
     if term then
-      term:show()
+      if focus then
+        term:show():focus()
+        vim.cmd 'startinsert'
+      else
+        term:show()
+        if ed and vim.api.nvim_win_is_valid(ed) then
+          vim.api.nvim_set_current_win(ed)
+        end
+      end
       if term.buf and vim.api.nvim_buf_is_valid(term.buf) then
         vim.b[term.buf].panel_zone = 'right'
         vim.b[term.buf].panel_type = 'opencode'
-      end
-      if focus and term.win and vim.api.nvim_win_is_valid(term.win) then
-        vim.api.nvim_set_current_win(term.win)
-        vim.cmd 'startinsert'
-      elseif ed and vim.api.nvim_win_is_valid(ed) then
-        vim.api.nvim_set_current_win(ed)
       end
     end
     vim.schedule(function()

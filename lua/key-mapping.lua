@@ -349,9 +349,14 @@ local function smart_close()
     vim.wo[cur_win].winfixbuf = false
     vim.api.nvim_win_set_buf(cur_win, new_buf)
 
-    for _, b in ipairs(vim.api.nvim_list_bufs()) do
-      if b ~= new_buf and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
-        pcall(vim.api.nvim_buf_delete, b, { force = false })
+    local ok_sn, snacks = pcall(require, 'snacks')
+    if ok_sn and snacks.bufdelete and snacks.bufdelete.invisible then
+      snacks.bufdelete.invisible { force = false }
+    else
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if b ~= new_buf and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
+          pcall(vim.api.nvim_buf_delete, b, { force = false })
+        end
       end
     end
 

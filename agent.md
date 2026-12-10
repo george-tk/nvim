@@ -31,7 +31,7 @@ git -C ~/.local/share/nvim/lazy/<plugin_dir> log <BASELINE_COMMIT>..origin/HEAD 
 
 | Plugin Name | Repository Slug | Baseline Commit | Commit Date | Active Config File | Audit Status (Dec 2026) |
 |---|---|---|---|---|---|
-| **snacks.nvim** | `folke/snacks.nvim` | `882c996` | 2026-05-25 | [`lua/plugins/snacks-*.lua`](file:///home/georgek/.config/nvim/lua/plugins/snacks-picker.lua) | ✓ Up to date on `main` (Explorer, Picker, Notifier + LSP Progress, Words `]]`/`[[`, Terminal, Zen) |
+| **snacks.nvim** | `folke/snacks.nvim` | `e620d01` (`v2.32.0`) | 2026-12-08 | [`lua/plugins/snacks-*.lua`](file:///home/georgek/.config/nvim/lua/plugins/snacks-picker.lua) | ✓ Updated to `v2.32.0` (`Snacks.bufdelete.invisible()` + anti-flicker, `Snacks.terminal.focus()`) |
 | **blink.cmp** | `saghen/blink.cmp` | `78336bc` (`v1.10.2`) | 2026-04-04 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua) | ⚠️ Pinned to `v1.*`; 275 commits on `main` for v2 (still no `v2.0.0` tag) |
 | **blink-cmp-dictionary** | `Kaiser-Yang/blink-cmp-dictionary` | `898a958` | 2026-06-01 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua#L44) | ✓ Up to date |
 | **LuaSnip** | `L3MON4D3/LuaSnip` | `0abc8f3` | 2026-05-19 | [`lua/plugins/autocompletion.lua`](file:///home/georgek/.config/nvim/lua/plugins/autocompletion.lua#L10) | ✓ Up to date on `master` |
