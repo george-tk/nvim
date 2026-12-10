@@ -93,7 +93,8 @@ vim.api.nvim_set_decoration_provider(spacing_ns, {
     end
     local count = vim.api.nvim_buf_line_count(buf)
     for row = 2, count do
-      local item = (type(list.get) == 'function' and list:get(row)) or (list.items and list.items[row])
+      local idx = (type(list.row2idx) == 'function' and list:row2idx(row)) or row
+      local item = (type(list.get) == 'function' and list:get(idx)) or (list.items and list.items[idx])
       local needs_gap = item
         and (
           item.is_branch
@@ -2527,11 +2528,28 @@ local function group_roots(roots, branch_id, mode)
 
   for _, node in ipairs(roots or {}) do
     if mode == 'epic' then
-      local ekey = node.parent or (node.type == 'Epic' and node.key) or nil
-      if ekey and ekey ~= '' then
-        local esum = node.type == 'Epic' and node.summary or lookup_epic_summary(ekey, node.parent_summary)
+      if node.type == 'Epic' and node.key and node.key ~= '' then
+        local ekey = node.key
+        local esum = (node.summary and node.summary ~= '') and node.summary or lookup_epic_summary(ekey, nil)
         local label = esum and (ekey .. ' · ' .. esum) or ekey
         local b = ensure_bucket(ekey, label, 10, 'epic', 'JiraEpicKey')
+        b.epic_key = ekey
+        b.epic_summary = esum or b.epic_summary
+        b.epic_issue = node
+        b.label = label
+        for _, child in ipairs(node.children or {}) do
+          table.insert(b.nodes, child)
+        end
+      elseif node.parent and node.parent ~= '' then
+        local ekey = node.parent
+        local esum = lookup_epic_summary(ekey, node.parent_summary)
+        local label = esum and (ekey .. ' · ' .. esum) or ekey
+        local b = ensure_bucket(ekey, label, 10, 'epic', 'JiraEpicKey')
+        b.epic_key = ekey
+        if esum and not b.epic_summary then
+          b.epic_summary = esum
+          b.label = label
+        end
         table.insert(b.nodes, node)
       else
         local b = ensure_bucket('__no_epic__', 'No Epic', 99, 'epic_none', 'Comment')
@@ -2694,6 +2712,8 @@ function M.build_picker_items()
               g_exp = true
             end
             local done_cnt, total_cnt = count_tree_progress(g.nodes)
+            local epic_iss = g.epic_issue
+            local epic_key = g.kind == 'epic' and ((epic_iss and epic_iss.key) or g.epic_key) or nil
             table.insert(items, {
               idx = #items + 1,
               is_group = true,
@@ -2704,9 +2724,20 @@ function M.build_picker_items()
               group_label = g.label,
               group_hl = g.hl,
               expanded = g_exp,
+              has_children = #g.nodes > 0,
               done_count = done_cnt,
               total_count = total_cnt,
-              show_progress = group_mode ~= 'status',
+              show_progress = group_mode ~= 'status' and total_cnt > 0,
+              -- Epic ticket metadata (used by preview/edit/browser; list stays a pure group header)
+              key = epic_key,
+              summary = epic_key and ((epic_iss and epic_iss.summary) or g.epic_summary or g.label) or nil,
+              status = epic_iss and epic_iss.status or nil,
+              priority = epic_iss and epic_iss.priority or nil,
+              assignee = epic_iss and epic_iss.assignee or nil,
+              labels = epic_iss and epic_iss.labels or nil,
+              created = epic_iss and epic_iss.created or nil,
+              type = epic_key and 'Epic' or nil,
+              is_local = epic_iss and (epic_iss.is_local or b.id == 'local_tasks') or false,
               text = g.label,
             })
             if g_exp then
@@ -2999,6 +3030,7 @@ local function open_with_project(project_key)
     title = 'Jira',
     auto_close = false,
     jump = { close = false },
+    matcher = { sort_empty = false },
     finder = function()
       return M.build_picker_items()
     end,
@@ -3013,7 +3045,7 @@ local function open_with_project(project_key)
           return
         end
       end
-      if not item or item.is_branch or item.is_group or item.is_header or item.is_project or not item.key then
+      if not item or item.is_branch or item.is_header or item.is_project or not item.key then
         vim.bo[ctx.buf].modifiable = false
         local hint = state.project_mode and '_Select a Jira project (`l` / `<CR>`) to switch._'
           or '_Select a ticket and press `l` to browse/edit sections._'
@@ -3154,13 +3186,21 @@ local function open_with_project(project_key)
           return
         end
         if item.is_group then
-          local cur = state.group_expanded[item.group_id]
-          if cur == nil then
-            cur = true
+          if not item.key then
+            local cur = state.group_expanded[item.group_id]
+            if cur == nil then
+              cur = true
+            end
+            state.group_expanded[item.group_id] = not cur
+            refresh_picker_list()
+            return
           end
-          state.group_expanded[item.group_id] = not cur
-          refresh_picker_list()
-          return
+          if item.has_children and not item.expanded then
+            state.group_expanded[item.group_id] = true
+            refresh_picker_list()
+            return
+          end
+          -- Expanded (or childless) Epic group header: fall through to open/edit in preview!
         end
         if item.has_children and not item.expanded then
           state.expanded[item.key] = true
@@ -3205,7 +3245,7 @@ local function open_with_project(project_key)
           if cur == nil then
             cur = true
           end
-          if cur then
+          if cur and item.has_children then
             state.group_expanded[item.group_id] = false
             refresh_picker_list()
           elseif item.branch_id then
