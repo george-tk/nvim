@@ -38,17 +38,17 @@ end
 local function priority_icon_hl(prio)
   local p = (prio or ''):lower()
   if p == 'highest' or p == 'critical' or p == 'blocker' then
-    return '󰈸', 'DiagnosticError'
+    return '󰄿', 'DiagnosticError'
   elseif p == 'high' then
-    return '󰁝', 'DiagnosticWarn'
+    return '󰅃', 'DiagnosticWarn'
   elseif p == 'medium' then
-    return '󰜥', 'DiagnosticInfo'
+    return '󰍴', 'DiagnosticInfo'
   elseif p == 'low' then
-    return '󰁅', 'Comment'
+    return '󰅀', 'Comment'
   elseif p == 'lowest' then
-    return '󰁄', 'Comment'
+    return '󰄼', 'Comment'
   end
-  return '󰜥', 'Comment'
+  return '󰍴', 'Comment'
 end
 
 local function make_item(label, detail, line0, start_col0, end_col0, kind, insert_text, icon, hl)

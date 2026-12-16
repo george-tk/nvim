@@ -12,16 +12,15 @@ local BRANCHES = {
   { id = 'my_tasks', label = 'My Tasks', icon = '󰄬', hl = 'JiraIconTask' },
   { id = 'board', label = 'Board', icon = '󰕰', hl = 'JiraIconStory' },
   { id = 'backlog', label = 'Backlog', icon = '󰉋', hl = 'JiraIconDesign' },
-  { id = 'local_tasks', label = 'Local Tasks', icon = '󰠮', hl = 'JiraIconImp' },
 }
 
-local COL_GAP = 2
+local COL_GAP = 1
 local COLUMNS = {
-  { id = 'task', label = '1 Task', width = nil, align = 'left' },
-  { id = 'priority', label = '2 Prio', width = 9, align = 'left' },
-  { id = 'age', label = '3 Age', width = 7, align = 'right' },
-  { id = 'assignee', label = '4 Assignee', width = 12, align = 'left' },
-  { id = 'status', label = '5 Status', width = 15, align = 'left' },
+  { id = 'task', label = '󰄬', menu = '󰄬 Task', width = nil, align = 'left' },
+  { id = 'priority', label = '󰈸', menu = '󰈸 Priority', width = 2, align = 'left' },
+  { id = 'age', label = '󰔠', menu = '󰔠 Age', width = 3, align = 'left' },
+  { id = 'assignee', label = '', menu = ' Assignee', width = 2, align = 'left' },
+  { id = 'status', label = '󱦟', menu = '󱦟 Status', width = 13, align = 'left' },
 }
 
 local GROUP_MODES = { 'epic', 'status', 'priority', 'assignee', 'none' }
@@ -49,9 +48,9 @@ local state = {
     my_tasks = true,
     board = false,
     backlog = false,
-    local_tasks = true,
     jql = true,
   },
+  project_fold_expanded = {},
   group_expanded = {},
   items_by_branch = {},
   loading = {},
@@ -68,6 +67,8 @@ local state = {
   labels_loading = nil,
   priorities_cache = nil,
   priorities_loading = nil,
+  myself_name = nil,
+  myself_loading = false,
   editing_buf = nil,
   in_preview_edit = false,
   picker = nil,
@@ -98,8 +99,9 @@ vim.api.nvim_set_decoration_provider(spacing_ns, {
       local needs_gap = item
         and (
           item.is_branch
+          or (item.is_project_fold and not item.is_first_in_branch)
           or (item.is_group and not item.is_first_in_branch)
-          or (state.group_by == 'none' and not item.is_project and not item.is_header and item.depth == 1 and not item.is_first_in_branch)
+          or (state.group_by == 'none' and not item.is_project and not item.is_project_fold and not item.is_header and item.depth == 1 and not item.is_first_in_branch)
         )
       if needs_gap then
         pcall(vim.api.nvim_buf_set_extmark, buf, spacing_ns, row - 1, 0, {
@@ -304,17 +306,46 @@ end
 local function priority_icon_and_label(prio)
   local p = (prio or ''):lower()
   if p == 'highest' or p == 'critical' or p == 'blocker' then
-    return '󰈸', 'Highest'
+    return '󰄿', 'Highest'
   elseif p == 'high' then
-    return '󰁝', 'High'
+    return '󰅃', 'High'
   elseif p == 'medium' then
-    return '󰜥', 'Med'
+    return '󰍴', 'Med'
   elseif p == 'low' then
-    return '󰁅', 'Low'
+    return '󰅀', 'Low'
   elseif p == 'lowest' then
-    return '󰁄', 'Lowest'
+    return '󰄼', 'Lowest'
   end
   return '', '-'
+end
+
+local function format_compact_age(days)
+  if not days then
+    return '-'
+  end
+  if days < 30 then
+    return tostring(days) .. 'd'
+  elseif days < 365 then
+    return tostring(math.max(1, math.floor(days / 30))) .. 'm'
+  end
+  return tostring(math.max(1, math.floor(days / 365))) .. 'y'
+end
+
+function M.assignee_initials(name)
+  local s = vim.trim(tostring(name or ''))
+  if s == '' or s:lower() == 'unassigned' then
+    return '--'
+  end
+  local words = {}
+  for w in s:gmatch '[%a%d]+' do
+    table.insert(words, w)
+  end
+  if #words >= 2 then
+    return (words[1]:sub(1, 1) .. words[#words]:sub(1, 1)):upper()
+  elseif #words == 1 then
+    return words[1]:sub(1, 2):upper()
+  end
+  return '--'
 end
 
 local function render_progress_bar(done, total, max_width)
@@ -691,6 +722,29 @@ function M.find_transition(transitions, target_name)
   return nil
 end
 
+function M.fetch_myself()
+  if state.myself_name or state.myself_loading then
+    return
+  end
+  local api = ensure_jira_loaded()
+  if not (api and type(api.get_myself) == 'function') then
+    return
+  end
+  state.myself_loading = true
+  api.get_myself(function(me, err)
+    vim.schedule(function()
+      state.myself_loading = false
+      if not err and type(me) == 'table' then
+        local name = non_nil(me.displayName) or non_nil(me.name)
+        if type(name) == 'string' and name ~= '' then
+          state.myself_name = name
+          refresh_picker_list()
+        end
+      end
+    end)
+  end)
+end
+
 function M.get_priorities()
   return state.priorities_cache or M.PRIORITIES
 end
@@ -934,6 +988,9 @@ local function branch_cache_key(branch_id)
   if branch_id == 'local_tasks' then
     return 'local_tasks'
   end
+  if branch_id == 'my_tasks' then
+    return 'global:my_tasks'
+  end
   if branch_id == 'jql' then
     return (state.project_key or '') .. ':jql:' .. (state.custom_jql or '')
   end
@@ -948,8 +1005,15 @@ local function normalize_search_issue(raw)
   local assignee = non_nil(f.assignee)
   local issuetype = non_nil(f.issuetype)
   local labels = non_nil(f.labels)
+  local proj = non_nil(f.project)
+  local pkey = (type(proj) == 'table' and non_nil(proj.key))
+    or (type(raw.key) == 'string' and raw.key:match '^([A-Z0-9_]+)%-')
+    or nil
+  local pname = (type(proj) == 'table' and non_nil(proj.name)) or nil
   return {
     key = raw.key,
+    project_key = pkey,
+    project_name = pname,
     summary = non_nil(f.summary) or '',
     status = (status and non_nil(status.name)) or 'Unknown',
     parent = (parent and non_nil(parent.key)) or nil,
@@ -1009,7 +1073,7 @@ function M.format_column_header(widths, sort_state, textoff)
     local is_active = sort_state and sort_state.id == col.id
     local label = col.label
     if is_active then
-      label = label .. (sort_state.desc and ' ↓' or ' ↑')
+      label = label .. (sort_state.desc and '↓' or '↑')
     end
     local cell = pad_cell(label, widths[i], col.align):gsub('%%', '%%%%')
     local hl = is_active and '%#JiraColumnHeaderActive#' or '%#JiraColumnHeader#'
@@ -1153,7 +1217,7 @@ local function fetch_branch(branch_id, force)
   end
 
   if branch_id == 'board' or branch_id == 'backlog' then
-    require('utils.jira-picker').get_kanban_issues(branch_id, function(issues, err)
+    require('utils.jira-picker').get_kanban_issues(branch_id, state.project_key, function(issues, err)
       finish(issues or {}, err)
     end)
     return
@@ -1166,9 +1230,10 @@ local function fetch_branch(branch_id, force)
   end
 
   local jql = (branch_id == 'jql' and state.custom_jql)
-    or ('project = "%s" AND assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC'):format(state.project_key or '')
+    or 'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC'
 
   local fields = {
+    'project',
     'summary',
     'status',
     'parent',
@@ -1189,9 +1254,12 @@ local function fetch_branch(branch_id, force)
           table.insert(issues, normalize_search_issue(raw))
         end
       end
+      if branch_id == 'my_tasks' then
+        state.items_by_branch['local_tasks'] = require('utils.jira-local').list_active()
+      end
       finish(issues, err)
     end)
-  end, state.project_key)
+  end, branch_id == 'my_tasks' and nil or state.project_key)
 end
 
 local function fetch_expanded_branches(force)
@@ -1227,13 +1295,14 @@ function M.render_ticket_markdown(issue_node, detail)
   local summary = (detail and detail.summary) or issue_node.summary or ''
   local status = (detail and detail.status) or issue_node.status or 'Unknown'
   local priority = (detail and detail.priority) or issue_node.priority or 'None'
-  local assignee = (detail and detail.assignee) or issue_node.assignee or 'Unassigned'
+  local default_me = state.myself_name or 'Me'
+  local assignee = issue_node.is_local and default_me or ((detail and detail.assignee) or issue_node.assignee or 'Unassigned')
   local itype = (detail and detail.type) or issue_node.type or 'Task'
   local created = (detail and detail.created) or issue_node.created
   local age = days_since(created)
   local age_str = age and (tostring(age) .. 'd') or '-'
 
-  table.insert(lines, ('# %s — %s'):format(key, summary))
+  table.insert(lines, ('# %s'):format(summary))
   table.insert(segments, { kind = 'title', row = 0, end_row = 0, label = 'Title' })
   table.insert(lines, '')
 
@@ -1254,8 +1323,10 @@ function M.render_ticket_markdown(issue_node, detail)
     local labels = (detail and detail.labels) or issue_node.labels or {}
     local labels_str = (#labels > 0) and table.concat(labels, ', ') or 'None'
     add_field('labels', 'Labels', 'Labels:   ', labels_str)
+    table.insert(lines, ('Info:     %s · %s · %s old'):format(key, itype, age_str))
+  else
+    table.insert(lines, ('Info:     %s · %s · %s · %s old'):format(key, itype, assignee, age_str))
   end
-  table.insert(lines, ('Info:     %s · %s old'):format(itype, age_str))
   table.insert(lines, '')
   table.insert(lines, '---')
   table.insert(lines, '')
@@ -1321,7 +1392,7 @@ function M.parse_ticket_markdown(lines)
 
   for i, line in ipairs(lines or {}) do
     if i == 1 then
-      local s = line:match '^#%s+[%w%-]+%s+[—%-]+%s*(.*)$'
+      local s = line:match '^#%s+[%w%-]+%s+—%s*(.*)$' or line:match '^#%s+(.*)$'
       if s then
         parsed.summary = vim.trim(s)
       end
@@ -1492,7 +1563,7 @@ local function apply_preview_styling(buf, segments, is_editing)
     Status = { '󱦟 ', 'DiagnosticInfo' },
     Priority = { '󰈸 ', 'DiagnosticWarn' },
     Assignee = { ' ', 'JiraAssignee' },
-    Parent = { '󰙅 ', 'JiraEpicKey' },
+    Parent = { '󰌗 ', 'JiraEpicKey' },
     Labels = { ' ', 'JiraLabelTag' },
     Info = { '󰔠 ', 'Comment' },
   }
@@ -1601,7 +1672,7 @@ local function fetch_ticket_detail(item, on_ready)
       summary = t.summary,
       status = t.status,
       priority = t.priority,
-      assignee = 'Me',
+      assignee = state.myself_name or 'Me',
       type = t.type,
       created = t.created,
       description = t.description or '',
@@ -2094,12 +2165,15 @@ local function enter_preview_edit(picker, item, detail, segments, seg_idx, free_
     end
   end
 
+  local ticket_proj = (not item.is_local)
+    and (item.project_key or (type(item.key) == 'string' and item.key:match '^([A-Z0-9_]+)%-') or state.project_key)
+    or state.project_key
   local ed = vim.b[buf].jira_editor
   if not ed or ed.key ~= item.key then
     ed = {
       key = item.key,
       is_local = item.is_local == true,
-      project_key = state.project_key,
+      project_key = ticket_proj,
       snapshot = {
         summary = detail.summary or item.summary or '',
         status = detail.status or item.status or '',
@@ -2111,10 +2185,15 @@ local function enter_preview_edit(picker, item, detail, segments, seg_idx, free_
       },
     }
   end
+  ed.project_key = ticket_proj
   ed.seg_idx = seg_idx
   ed.hint_row = hint_row
   vim.b[buf].jira_editor = ed
-  vim.b[buf].jira_project = state.project_key
+  vim.b[buf].jira_project = ticket_proj
+  if not item.is_local and ticket_proj then
+    M.fetch_users(ticket_proj)
+    M.fetch_epics(ticket_proj)
+  end
 
   vim.wo[win].winbar = ''
 
@@ -2257,6 +2336,9 @@ enter_preview_browse = function(picker, item, detail, initial_seg_idx, keep_exis
   end
 
   local lines, segments
+  local ticket_proj = (not item.is_local)
+    and (item.project_key or (type(item.key) == 'string' and item.key:match '^([A-Z0-9_]+)%-') or state.project_key)
+    or state.project_key
   if keep_existing_lines then
     lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
     segments = M.compute_segments_from_lines(lines)
@@ -2265,7 +2347,7 @@ enter_preview_browse = function(picker, item, detail, initial_seg_idx, keep_exis
     vim.b[buf].jira_editor = {
       key = item.key,
       is_local = item.is_local == true,
-      project_key = state.project_key,
+      project_key = ticket_proj,
       seg_idx = initial_seg_idx or 1,
       snapshot = {
         summary = detail.summary or item.summary or '',
@@ -2277,7 +2359,11 @@ enter_preview_browse = function(picker, item, detail, initial_seg_idx, keep_exis
         description = detail.description or '',
       },
     }
-    vim.b[buf].jira_project = state.project_key
+    vim.b[buf].jira_project = ticket_proj
+    if not item.is_local and ticket_proj then
+      M.fetch_users(ticket_proj)
+      M.fetch_epics(ticket_proj)
+    end
     write_preview_markdown(buf, win, lines, segments, false)
   end
 
@@ -2494,11 +2580,12 @@ local function count_tree_progress(nodes)
   return done, total
 end
 
-local function lookup_epic_summary(epic_key, fallback_summary)
+local function lookup_epic_summary(epic_key, fallback_summary, project_key)
   if fallback_summary and fallback_summary ~= '' then
     return fallback_summary
   end
-  for _, ep in ipairs(state.epics_cache[state.project_key] or {}) do
+  local pkey = project_key or (type(epic_key) == 'string' and epic_key:match '^([A-Z0-9_]+)%-') or state.project_key
+  for _, ep in ipairs(state.epics_cache[pkey] or {}) do
     if ep.key == epic_key and ep.summary and ep.summary ~= '' then
       return ep.summary
     end
@@ -2531,7 +2618,7 @@ local function group_roots(roots, branch_id, mode)
       if node.type == 'Epic' and node.key and node.key ~= '' then
         local ekey = node.key
         local esum = (node.summary and node.summary ~= '') and node.summary or lookup_epic_summary(ekey, nil)
-        local label = esum and (ekey .. ' · ' .. esum) or ekey
+        local label = (esum and esum ~= '') and esum or ekey
         local b = ensure_bucket(ekey, label, 10, 'epic', 'JiraEpicKey')
         b.epic_key = ekey
         b.epic_summary = esum or b.epic_summary
@@ -2543,7 +2630,7 @@ local function group_roots(roots, branch_id, mode)
       elseif node.parent and node.parent ~= '' then
         local ekey = node.parent
         local esum = lookup_epic_summary(ekey, node.parent_summary)
-        local label = esum and (ekey .. ' · ' .. esum) or ekey
+        local label = (esum and esum ~= '') and esum or ekey
         local b = ensure_bucket(ekey, label, 10, 'epic', 'JiraEpicKey')
         b.epic_key = ekey
         if esum and not b.epic_summary then
@@ -2621,34 +2708,55 @@ function M.build_picker_items()
     local ckey = branch_cache_key(b.id)
     local is_exp = state.branch_expanded[b.id] == true
     local raw = state.items_by_branch[ckey]
+    local local_raw = nil
+    if b.id == 'my_tasks' then
+      local_raw = state.items_by_branch['local_tasks']
+      if local_raw == nil then
+        local_raw = require('utils.jira-local').list_active()
+        state.items_by_branch['local_tasks'] = local_raw
+      end
+    end
     local is_loading = state.loading[ckey] == true
     local err = state.errors[ckey]
     local count = raw and #raw or nil
+    if b.id == 'my_tasks' then
+      local lcnt = local_raw and #local_raw or 0
+      if count ~= nil then
+        count = count + lcnt
+      elseif lcnt > 0 then
+        count = lcnt
+      end
+    end
+
+    local blabel = b.label
+    if (b.id == 'board' or b.id == 'backlog') and state.project_key and state.project_key ~= '' then
+      blabel = b.label .. ' · ' .. state.project_key
+    end
 
     table.insert(items, {
       idx = #items + 1,
       is_branch = true,
       branch_id = b.id,
-      branch_label = b.label,
+      branch_label = blabel,
       branch_icon = b.icon,
       branch_hl = b.hl,
       expanded = is_exp,
       loading = is_loading,
       count = count,
-      text = b.label,
+      text = blabel,
     })
 
     if is_exp then
-      if is_loading and not raw then
+      if is_loading and not raw and (not local_raw or #local_raw == 0) then
         table.insert(items, {
           idx = #items + 1,
           branch_id = b.id,
           is_header = true,
-          header_label = '  󰔟 Loading ' .. b.label .. '...',
+          header_label = '  󰔟 Loading ' .. blabel .. '...',
           header_hl = 'DiagnosticInfo',
-          text = 'Loading ' .. b.label,
+          text = 'Loading ' .. blabel,
         })
-      elseif err and (not raw or #raw == 0) then
+      elseif err and (not raw or #raw == 0) and (not local_raw or #local_raw == 0) then
         table.insert(items, {
           idx = #items + 1,
           branch_id = b.id,
@@ -2658,8 +2766,7 @@ function M.build_picker_items()
           text = tostring(err),
         })
       else
-        local roots = build_tree(raw or {})
-        local function push_nodes(nodes, depth, group_id, in_group, mark_first)
+        local function push_nodes(nodes, depth, group_id, in_group, mark_first, project_fold_id, in_project_fold, proj_key)
           local sorted = M.sort_nodes(nodes, state.sort)
           for idx_n, node in ipairs(sorted) do
             local has_children = node.children and #node.children > 0
@@ -2667,13 +2774,18 @@ function M.build_picker_items()
             if node_exp == nil then
               node_exp = true
             end
+            local is_loc = node.is_local == true or proj_key == 'LOCAL'
+            local pkey = node.project_key or (not is_loc and proj_key) or (type(node.key) == 'string' and node.key:match '^([A-Z0-9_]+)%-') or nil
             table.insert(items, {
               idx = #items + 1,
               branch_id = b.id,
+              project_fold_id = project_fold_id,
+              in_project_fold = in_project_fold == true,
               group_id = group_id,
               in_group = in_group == true,
               is_first_in_branch = mark_first and idx_n == 1 or false,
               key = node.key,
+              project_key = pkey,
               summary = node.summary,
               status = node.status,
               priority = node.priority,
@@ -2683,7 +2795,7 @@ function M.build_picker_items()
               labels = node.labels,
               type = node.type,
               created = node.created,
-              is_local = node.is_local or b.id == 'local_tasks',
+              is_local = is_loc,
               depth = depth,
               has_children = has_children,
               expanded = node_exp,
@@ -2697,15 +2809,17 @@ function M.build_picker_items()
               }, ' '),
             })
             if has_children and node_exp then
-              push_nodes(node.children, depth + 1, group_id, in_group, false)
+              push_nodes(node.children, depth + 1, group_id, in_group, false, project_fold_id, in_project_fold, proj_key)
             end
           end
         end
 
-        if group_mode == 'none' or #roots == 0 then
-          push_nodes(roots, 1, nil, false, true)
-        else
-          local groups = group_roots(roots, b.id, group_mode)
+        local function push_grouped(roots, scope_id, project_fold_id, in_project_fold, proj_key, is_local_fold)
+          if group_mode == 'none' or #roots == 0 or (is_local_fold and group_mode == 'epic') then
+            push_nodes(roots, 1, nil, is_local_fold == true, not in_project_fold, project_fold_id, in_project_fold, proj_key)
+            return
+          end
+          local groups = group_roots(roots, scope_id, group_mode)
           for gi, g in ipairs(groups) do
             local g_exp = state.group_expanded[g.id]
             if g_exp == nil then
@@ -2719,6 +2833,8 @@ function M.build_picker_items()
               is_group = true,
               is_first_in_branch = gi == 1,
               branch_id = b.id,
+              project_fold_id = project_fold_id,
+              in_project_fold = in_project_fold == true,
               group_id = g.id,
               group_kind = g.kind,
               group_label = g.label,
@@ -2730,6 +2846,7 @@ function M.build_picker_items()
               show_progress = group_mode ~= 'status' and total_cnt > 0,
               -- Epic ticket metadata (used by preview/edit/browser; list stays a pure group header)
               key = epic_key,
+              project_key = epic_key and (proj_key or epic_key:match '^([A-Z0-9_]+)%-') or nil,
               summary = epic_key and ((epic_iss and epic_iss.summary) or g.epic_summary or g.label) or nil,
               status = epic_iss and epic_iss.status or nil,
               priority = epic_iss and epic_iss.priority or nil,
@@ -2737,13 +2854,99 @@ function M.build_picker_items()
               labels = epic_iss and epic_iss.labels or nil,
               created = epic_iss and epic_iss.created or nil,
               type = epic_key and 'Epic' or nil,
-              is_local = epic_iss and (epic_iss.is_local or b.id == 'local_tasks') or false,
-              text = g.label,
+              is_local = epic_iss and (epic_iss.is_local or is_local_fold) or false,
+              text = epic_key and (epic_key .. ' ' .. g.label) or g.label,
             })
             if g_exp then
-              push_nodes(g.nodes, 1, g.id, true, false)
+              push_nodes(g.nodes, 1, g.id, true, false, project_fold_id, in_project_fold, proj_key)
             end
           end
+        end
+
+        if b.id == 'my_tasks' then
+          local by_proj = {}
+          local proj_order = {}
+          local function ensure_proj(pk, pname, is_loc)
+            if not by_proj[pk] then
+              by_proj[pk] = {
+                key = pk,
+                name = pname,
+                is_local = is_loc == true,
+                issues = {},
+              }
+              table.insert(proj_order, by_proj[pk])
+            elseif pname and pname ~= '' and not by_proj[pk].name then
+              by_proj[pk].name = pname
+            end
+            return by_proj[pk]
+          end
+
+          for _, iss in ipairs(raw or {}) do
+            local pk = iss.project_key or (type(iss.key) == 'string' and iss.key:match '^([A-Z0-9_]+)%-') or 'OTHER'
+            local pname = iss.project_name
+            if not pname and state.projects_cache then
+              for _, cp in ipairs(state.projects_cache) do
+                if cp.key == pk then
+                  pname = cp.name
+                  break
+                end
+              end
+            end
+            table.insert(ensure_proj(pk, pname, false).issues, iss)
+          end
+
+          if local_raw and #local_raw > 0 then
+            local lb = ensure_proj('LOCAL', 'Local Tasks', true)
+            for _, liss in ipairs(local_raw) do
+              table.insert(lb.issues, liss)
+            end
+          end
+
+          table.sort(proj_order, function(a, c)
+            if a.is_local ~= c.is_local then
+              return not a.is_local
+            end
+            local a_act = a.key == state.project_key
+            local c_act = c.key == state.project_key
+            if a_act ~= c_act then
+              return a_act
+            end
+            return a.key:lower() < c.key:lower()
+          end)
+
+          for pi, pb in ipairs(proj_order) do
+            local pf_id = 'my_tasks::proj::' .. pb.key
+            local pf_exp = state.project_fold_expanded[pf_id]
+            if pf_exp == nil then
+              pf_exp = true
+            end
+            local roots = build_tree(pb.issues)
+            local done_cnt, total_cnt = count_tree_progress(roots)
+            local show_local_bar = pb.is_local and group_mode == 'epic' and total_cnt > 0
+            local plabel = pb.is_local and 'Local'
+              or (pb.name and pb.name ~= '' and (pb.key .. ' · ' .. pb.name) or pb.key)
+            table.insert(items, {
+              idx = #items + 1,
+              is_project_fold = true,
+              is_first_in_branch = pi == 1,
+              branch_id = b.id,
+              project_fold_id = pf_id,
+              project_key = pb.key,
+              project_label = plabel,
+              is_local = pb.is_local,
+              expanded = pf_exp,
+              done_count = done_cnt,
+              total_count = total_cnt,
+              show_progress = show_local_bar,
+              text = plabel,
+            })
+            if pf_exp then
+              push_grouped(roots, b.id .. ':' .. pb.key, pf_id, true, pb.key, pb.is_local)
+            end
+          end
+        else
+          local roots = build_tree(raw or {})
+          push_grouped(roots, b.id, nil, false, state.project_key, false)
         end
       end
     end
@@ -2794,10 +2997,50 @@ function M.format_picker_item(item, picker)
     total_row_w = total_row_w + w + (i < #widths and COL_GAP or 0)
   end
 
+  if item.is_project_fold then
+    local chev = item.expanded and '▾ ' or '▸ '
+    local icon = item.is_local and '󰠮 ' or ' '
+    local icon_hl = item.is_local and 'JiraIconImp' or 'Title'
+    local count_str = ' (' .. tostring(item.total_count or 0) .. ')'
+    local left_chunks = {
+      { '   ' .. chev, 'Comment' },
+      { icon, icon_hl },
+    }
+    local left_w = vim.fn.strdisplaywidth('   ' .. chev .. icon)
+
+    local right_w = 0
+    local bar_filled, bar_empty, ratio_str
+    if item.show_progress then
+      bar_filled, bar_empty = render_progress_bar(item.done_count or 0, item.total_count or 0, 12)
+      ratio_str = ('  %d/%d'):format(item.done_count or 0, item.total_count or 0)
+      right_w = vim.fn.strdisplaywidth(bar_filled .. bar_empty .. ratio_str)
+    end
+
+    local max_label_w = math.max(10, total_row_w - left_w - vim.fn.strdisplaywidth(count_str) - (right_w > 0 and (right_w + 2) or 0))
+    local txt = trunc(item.project_label or item.project_key or '', max_label_w)
+    table.insert(left_chunks, { txt, 'JiraBranchTitle' })
+    table.insert(left_chunks, { count_str, 'Comment' })
+    left_w = left_w + vim.fn.strdisplaywidth(txt .. count_str)
+
+    if item.show_progress and right_w > 0 then
+      local pad = (' '):rep(math.max(2, total_row_w - left_w - right_w))
+      table.insert(left_chunks, { pad, 'Normal' })
+      if bar_filled ~= '' then
+        table.insert(left_chunks, { bar_filled, 'JiraProgressBar' })
+      end
+      if bar_empty ~= '' then
+        table.insert(left_chunks, { bar_empty, 'JiraBarEmpty' })
+      end
+      table.insert(left_chunks, { ratio_str, 'Comment' })
+    end
+    return left_chunks
+  end
+
   if item.is_group then
     local chev = item.expanded and '▾ ' or '▸ '
-    local left_chunks = { { '   ' .. chev, 'Comment' } }
-    local left_w = vim.fn.strdisplaywidth('   ' .. chev)
+    local lead = item.in_project_fold and '    ' or '   '
+    local left_chunks = { { lead .. chev, 'Comment' } }
+    local left_w = vim.fn.strdisplaywidth(lead .. chev)
     local count_str = ' (' .. tostring(item.total_count or 0) .. ')'
 
     local right_w = 0
@@ -2854,28 +3097,28 @@ function M.format_picker_item(item, picker)
   local gap = (' '):rep(COL_GAP)
 
   local depth = item.depth or 1
-  local guide = item.in_group and '     ' or '  '
+  local guide = (item.in_project_fold and item.in_group and '     ')
+    or ((item.in_project_fold or item.in_group) and '    ')
+    or '  '
   local sub_indent = ('  '):rep(math.max(0, depth - 1))
   local chev = item.has_children and (item.expanded and ' ' or ' ') or ''
   local icon, icon_hl = issue_type_icon(item.type)
-  local key = item.key or ''
 
-  local prefix_str = guide .. sub_indent .. chev .. icon .. ' ' .. key .. ' '
-  local prefix_w = vim.fn.strdisplaywidth(prefix_str)
-  local sum_budget = math.max(0, task_w - prefix_w)
-  local summary = pad_cell(item.summary or '', sum_budget, 'left')
-  local task_pad = (' '):rep(math.max(0, task_w - prefix_w - vim.fn.strdisplaywidth(summary)))
+  local lead_str = guide .. sub_indent .. chev .. icon .. ' '
+  local lead_w = vim.fn.strdisplaywidth(lead_str)
+  local sum_budget = math.max(0, task_w - lead_w)
+  local summary = pad_cell(item.summary or item.key or '', sum_budget, 'left')
+  local task_pad = (' '):rep(math.max(0, task_w - lead_w - vim.fn.strdisplaywidth(summary)))
 
   local prio_raw = (item.priority and item.priority ~= '' and item.priority ~= 'None') and item.priority or '-'
-  local pic, plabel = priority_icon_and_label(prio_raw)
-  local prio_text = pic ~= '' and (pic .. ' ' .. plabel) or '-'
-  local prio_cell = pad_cell(prio_text, prio_w, 'left')
+  local pic = priority_icon_and_label(prio_raw)
+  local prio_cell = pad_cell(pic ~= '' and pic or '-', prio_w, 'left')
 
   local age_days = days_since(item.created)
-  local age_cell = pad_cell(age_days and (tostring(age_days) .. 'd') or '-', age_w, 'right')
+  local age_cell = pad_cell(format_compact_age(age_days), age_w, 'left')
 
-  local ass_raw = item.assignee or 'Unassigned'
-  local ass_cell = pad_cell(' ' .. ass_raw, ass_w, 'left')
+  local ass_raw = item.is_local and (state.myself_name or 'Me') or (item.assignee or 'Unassigned')
+  local ass_cell = pad_cell(M.assignee_initials(ass_raw), ass_w, 'left')
 
   local status_inner = pad_cell(item.status or 'Unknown', math.max(1, status_w - 2), 'left')
   local status_cell = ' ' .. status_inner .. ' '
@@ -2884,7 +3127,6 @@ function M.format_picker_item(item, picker)
     { guide .. sub_indent .. chev, 'Comment' },
   }
   table.insert(ret, { icon .. ' ', icon_hl })
-  table.insert(ret, { key .. ' ', depth == 1 and 'Title' or 'LineNr' })
   if sum_budget > 0 then
     table.insert(ret, { summary, depth == 1 and 'JiraTopLevel' or 'Comment' })
   end
@@ -2912,6 +3154,7 @@ function M.refresh()
   state.items_by_branch = {}
   state.detail_cache = {}
   state.transitions_cache = {}
+  require('utils.jira-picker').clear_board_cache()
   if state.project_mode then
     require('utils.jira-picker').fetch_all_projects(function(projects)
       state.projects_cache = projects or {}
@@ -2952,6 +3195,7 @@ local function open_with_project(project_key)
   M.fetch_epics(project_key)
   M.fetch_labels()
   M.fetch_priorities()
+  M.fetch_myself()
 
   if picker_alive(state.picker) then
     state.picker:focus 'list'
@@ -3045,7 +3289,7 @@ local function open_with_project(project_key)
           return
         end
       end
-      if not item or item.is_branch or item.is_header or item.is_project or not item.key then
+      if not item or item.is_branch or item.is_project_fold or item.is_header or item.is_project or not item.key then
         vim.bo[ctx.buf].modifiable = false
         local hint = state.project_mode and '_Select a Jira project (`l` / `<CR>`) to switch._'
           or '_Select a ticket and press `l` to browse/edit sections._'
@@ -3185,6 +3429,15 @@ local function open_with_project(project_key)
           end
           return
         end
+        if item.is_project_fold then
+          local cur = state.project_fold_expanded[item.project_fold_id]
+          if cur == nil then
+            cur = true
+          end
+          state.project_fold_expanded[item.project_fold_id] = not cur
+          refresh_picker_list()
+          return
+        end
         if item.is_group then
           if not item.key then
             local cur = state.group_expanded[item.group_id]
@@ -3240,6 +3493,19 @@ local function open_with_project(project_key)
           end
           return
         end
+        if item.is_project_fold then
+          local cur = state.project_fold_expanded[item.project_fold_id]
+          if cur == nil then
+            cur = true
+          end
+          if cur then
+            state.project_fold_expanded[item.project_fold_id] = false
+            refresh_picker_list()
+          elseif item.branch_id then
+            jump_list_to_match(p, function(it) return it.is_branch and it.branch_id == item.branch_id end)
+          end
+          return
+        end
         if item.is_group then
           local cur = state.group_expanded[item.group_id]
           if cur == nil then
@@ -3248,6 +3514,8 @@ local function open_with_project(project_key)
           if cur and item.has_children then
             state.group_expanded[item.group_id] = false
             refresh_picker_list()
+          elseif item.project_fold_id and jump_list_to_match(p, function(it) return it.is_project_fold and it.project_fold_id == item.project_fold_id end) then
+            return
           elseif item.branch_id then
             jump_list_to_match(p, function(it) return it.is_branch and it.branch_id == item.branch_id end)
           end
@@ -3264,6 +3532,9 @@ local function open_with_project(project_key)
         if item.group_id and jump_list_to_match(p, function(it) return it.is_group and it.group_id == item.group_id end) then
           return
         end
+        if item.project_fold_id and jump_list_to_match(p, function(it) return it.is_project_fold and it.project_fold_id == item.project_fold_id end) then
+          return
+        end
         if item.branch_id then
           jump_list_to_match(p, function(it) return it.is_branch and it.branch_id == item.branch_id end)
         end
@@ -3271,7 +3542,8 @@ local function open_with_project(project_key)
       jira_browser = action_open_browser,
       jira_new_local = function()
         require('utils.jira-local').prompt_create(function()
-          state.branch_expanded.local_tasks = true
+          state.branch_expanded.my_tasks = true
+          state.project_fold_expanded['my_tasks::proj::LOCAL'] = true
           fetch_branch('local_tasks', true)
         end)
       end,
@@ -3281,7 +3553,7 @@ local function open_with_project(project_key)
       end,
       jira_delete_local = function(p)
         local item = p:current()
-        if item and item.is_local then
+        if item and item.is_local and item.key then
           require('utils.jira-local').prompt_delete(item.key, function()
             state.detail_cache[item.key] = nil
             fetch_branch('local_tasks', true)
@@ -3327,7 +3599,7 @@ local function open_with_project(project_key)
           end
           table.insert(choices, {
             id = col.id,
-            label = ('[%d] %s%s'):format(i, col.label:gsub('^%d+%s+', ''), arrow),
+            label = ('[%d] %s%s'):format(i, col.menu or col.label, arrow),
           })
         end
         vim.ui.select(choices, {

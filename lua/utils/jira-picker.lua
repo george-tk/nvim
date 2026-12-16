@@ -5,10 +5,8 @@ local M = {}
 
 M.STATE_FILE = vim.fn.stdpath('state') .. '/jira_active_projects.json'
 M.CACHE_FILE = vim.fn.stdpath('state') .. '/jira_projects_cache.json'
-M.BOARD_ID = 112
-M.AGILE_BOARD_JQL = 'AGILE:BOARD:' .. M.BOARD_ID
-M.AGILE_BACKLOG_JQL = 'AGILE:BACKLOG:' .. M.BOARD_ID
 M.COMPLETED_WINDOW_DAYS = 14
+local board_id_cache = {} -- project_key -> number | false (no agile board)
 M.BOARD_STATUS_ORDER = {
   ['Kanban: 28Oct-9Dec'] = 1,
   ['To Do'] = 2,
@@ -228,11 +226,90 @@ local function request_agile_page(base, auth_stdin, endpoint, start_at, callback
   end)
 end
 
-local function agile_endpoint(kind)
+local function agile_endpoint(board_id, kind)
   if kind == 'backlog' then
-    return '/rest/agile/1.0/board/' .. M.BOARD_ID .. '/backlog'
+    return '/rest/agile/1.0/board/' .. tostring(board_id) .. '/backlog'
   end
-  return '/rest/agile/1.0/board/' .. M.BOARD_ID .. '/issue'
+  return '/rest/agile/1.0/board/' .. tostring(board_id) .. '/issue'
+end
+
+--- Dynamically discover and cache the primary Agile board ID for a Jira project.
+---@param project_key string
+---@param callback fun(board_id: number|nil, err: string|nil)
+---@param force? boolean
+function M.resolve_board_id(project_key, callback, force)
+  if not project_key or project_key == '' then
+    callback(nil, 'Missing Jira project key')
+    return
+  end
+  if not force and board_id_cache[project_key] ~= nil then
+    local cached = board_id_cache[project_key]
+    callback(cached ~= false and cached or nil, nil)
+    return
+  end
+
+  local auth_stdin, base, err = get_request_auth()
+  if err then
+    callback(nil, err)
+    return
+  end
+
+  local url = base .. '/rest/agile/1.0/board?projectKeyOrId=' .. project_key .. '&maxResults=50'
+  vim.system({
+    'curl', '-s', '-L', '--max-time', '10',
+    '-H', 'Accept: application/json',
+    '-K', '-',
+    url,
+  }, { text = true, stdin = auth_stdin }, function(obj)
+    vim.schedule(function()
+      if obj.code ~= 0 or not obj.stdout or obj.stdout == '' then
+        callback(nil, 'Failed to discover Agile boards for ' .. project_key)
+        return
+      end
+      local ok, data = pcall(vim.json.decode, obj.stdout)
+      if not ok or type(data) ~= 'table' or type(data.values) ~= 'table' then
+        board_id_cache[project_key] = false
+        callback(nil, nil)
+        return
+      end
+
+      local chosen = nil
+      for _, b in ipairs(data.values) do
+        local loc = non_nil(b.location)
+        local loc_key = type(loc) == 'table' and non_nil(loc.projectKey) or nil
+        if b.id and (loc_key == project_key) and (b.type == 'kanban' or b.type == 'scrum') then
+          chosen = tonumber(b.id)
+          break
+        end
+      end
+      if not chosen then
+        for _, b in ipairs(data.values) do
+          if b.id and (b.type == 'kanban' or b.type == 'scrum') then
+            chosen = tonumber(b.id)
+            break
+          end
+        end
+      end
+      if not chosen and data.values[1] and data.values[1].id then
+        chosen = tonumber(data.values[1].id)
+      end
+
+      board_id_cache[project_key] = chosen or false
+      callback(chosen, nil)
+    end)
+  end)
+end
+
+function M.clear_board_cache(project_key)
+  if project_key then
+    board_id_cache[project_key] = nil
+  else
+    board_id_cache = {}
+  end
+end
+
+function M._set_board_id_cache(project_key, board_id)
+  board_id_cache[project_key] = board_id
 end
 
 local function fetch_endpoint(base, auth_stdin, endpoint, callback)
@@ -262,49 +339,90 @@ local function fetch_endpoint(base, auth_stdin, endpoint, callback)
   fetch_page(0)
 end
 
-local function fetch_agile_issues(kind, callback)
+local function fetch_jql_board_fallback(project_key, callback)
+  local ok_api, api = pcall(require, 'jira.jira-api.api')
+  if not ok_api or not api then
+    callback({}, 'No Agile board found for ' .. project_key)
+    return
+  end
+  local jql = ('project = "%s" AND statusCategory != Done ORDER BY updated DESC'):format(project_key)
+  local fields = {
+    'summary', 'status', 'assignee', 'priority', 'parent', 'issuetype',
+    'labels', 'created', 'updated', 'statuscategorychangedate', 'resolutiondate',
+    'timespent', 'timeoriginalestimate',
+  }
+  api.search_issues(jql, nil, 200, fields, function(result, err)
+    vim.schedule(function()
+      if err then
+        callback({}, err)
+        return
+      end
+      local issues = (result and type(result.issues) == 'table') and result.issues or {}
+      callback(filter_work_issues(issues), nil)
+    end)
+  end, project_key)
+end
+
+local function fetch_agile_issues(kind, project_key, callback)
   local auth_stdin, base, err = get_request_auth()
   if err then
     callback({}, err)
     return
   end
 
-  if kind == 'backlog' then
-    fetch_endpoint(base, auth_stdin, agile_endpoint('backlog'), function(issues, fetch_err)
-      if fetch_err then
-        callback({}, fetch_err)
-        return
-      end
-      callback(filter_work_issues(issues), nil)
-    end)
-    return
-  end
-
-  fetch_endpoint(base, auth_stdin, agile_endpoint('issue'), function(board_issues, board_err)
-    if board_err then
-      callback({}, board_err)
+  M.resolve_board_id(project_key, function(board_id, resolve_err)
+    if resolve_err then
+      callback({}, resolve_err)
       return
     end
 
-    fetch_endpoint(base, auth_stdin, agile_endpoint('backlog'), function(backlog_issues, backlog_err)
-      if backlog_err then
-        callback({}, backlog_err)
+    if not board_id then
+      if kind == 'backlog' then
+        callback({}, 'No Agile backlog for ' .. tostring(project_key))
+      else
+        fetch_jql_board_fallback(project_key, callback)
+      end
+      return
+    end
+
+    if kind == 'backlog' then
+      fetch_endpoint(base, auth_stdin, agile_endpoint(board_id, 'backlog'), function(issues, fetch_err)
+        if fetch_err then
+          callback({}, fetch_err)
+          return
+        end
+        callback(filter_work_issues(issues), nil)
+      end)
+      return
+    end
+
+    fetch_endpoint(base, auth_stdin, agile_endpoint(board_id, 'issue'), function(board_issues, board_err)
+      if board_err then
+        callback({}, board_err)
         return
       end
 
-      local backlog_keys = {}
-      for _, issue in ipairs(backlog_issues) do
-        backlog_keys[issue.key] = true
-      end
-
-      local on_board = {}
-      for _, issue in ipairs(board_issues) do
-        if not backlog_keys[issue.key] then
-          table.insert(on_board, issue)
+      fetch_endpoint(base, auth_stdin, agile_endpoint(board_id, 'backlog'), function(backlog_issues, backlog_err)
+        if backlog_err then
+          -- Kanban boards without a separate backlog return 400 on /backlog; show all board issues
+          callback(filter_work_issues(board_issues), nil)
+          return
         end
-      end
 
-      callback(filter_work_issues(on_board), nil)
+        local backlog_keys = {}
+        for _, issue in ipairs(backlog_issues) do
+          backlog_keys[issue.key] = true
+        end
+
+        local on_board = {}
+        for _, issue in ipairs(board_issues) do
+          if not backlog_keys[issue.key] then
+            table.insert(on_board, issue)
+          end
+        end
+
+        callback(filter_work_issues(on_board), nil)
+      end)
     end)
   end)
 end
@@ -640,8 +758,13 @@ local function board_item_compare(a, b)
   return issue_item_compare(a, b)
 end
 
-function M.get_kanban_issues(kind, callback)
-  fetch_agile_issues(kind, function(raw_issues, err)
+function M.get_kanban_issues(kind, project_key, callback)
+  if type(project_key) == 'function' then
+    callback = project_key
+    local active = M.get_active_projects()
+    project_key = active[1]
+  end
+  fetch_agile_issues(kind, project_key, function(raw_issues, err)
     if err then
       callback(nil, err)
       return
