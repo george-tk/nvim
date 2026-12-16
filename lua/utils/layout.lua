@@ -110,7 +110,9 @@ local function refresh_lualine(invalidate_tracker)
   end)
 end
 
-local function get_opencode_cmd()
+local active_opencode_term = nil
+
+local function get_opencode_cmd(session_id)
   local binary = vim.fn.exepath 'opencode'
   if binary == '' then
     local fallback = vim.fn.expand '~/.opencode/bin/opencode'
@@ -120,7 +122,43 @@ local function get_opencode_cmd()
       binary = 'opencode'
     end
   end
-  return binary .. ' --continue'
+  if type(session_id) == 'string' and session_id ~= '' then
+    return binary .. ' --session ' .. session_id
+  end
+  return binary
+end
+
+local function get_active_opencode_term()
+  if active_opencode_term and active_opencode_term:buf_valid() then
+    return active_opencode_term
+  end
+  active_opencode_term = nil
+  if Snacks and Snacks.terminal and Snacks.terminal.get then
+    local ok_t, t = pcall(Snacks.terminal.get, get_opencode_cmd(), { create = false })
+    if ok_t and t and t:buf_valid() then
+      active_opencode_term = t
+      return t
+    end
+  end
+  return nil
+end
+
+local function destroy_opencode_term()
+  local term = get_active_opencode_term()
+  active_opencode_term = nil
+  if term then
+    pcall(function()
+      term:destroy()
+    end)
+    if term.buf and vim.api.nvim_buf_is_valid(term.buf) then
+      pcall(vim.api.nvim_buf_delete, term.buf, { force = true })
+    end
+  end
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(buf) and vim.b[buf].panel_type == 'opencode' then
+      pcall(vim.api.nvim_buf_delete, buf, { force = true })
+    end
+  end
 end
 
 local function sync_opencode_global_config(agents_dir)
@@ -196,20 +234,23 @@ local function sync_opencode_global_config(agents_dir)
 end
 
 local function get_opencode_env()
+  local env = {
+    OPENCODE_CLI_CONFIG_CONTENT = vim.json.encode {
+      tabs = { mode = 'off' },
+    },
+  }
   local agents_dir = vim.fn.stdpath 'config' .. '/.agents'
-  if not (vim.uv or vim.loop).fs_stat(agents_dir) then
-    return nil
-  end
-  sync_opencode_global_config(agents_dir)
-  return {
-    OPENCODE_CONFIG_CONTENT = vim.json.encode {
+  if (vim.uv or vim.loop).fs_stat(agents_dir) then
+    sync_opencode_global_config(agents_dir)
+    env.OPENCODE_CONFIG_CONTENT = vim.json.encode {
       skills = { paths = { agents_dir .. '/skills' } },
       instructions = {
         agents_dir .. '/rules/ponytail.md',
         agents_dir .. '/rules/caveman.md',
       },
-    },
-  }
+    }
+  end
+  return env
 end
 
 -------------------------------------------------------------------------------
@@ -713,11 +754,9 @@ local function with_opencode_preserved(fn)
   local oc_buf = vim.api.nvim_win_get_buf(oc_win)
   local oc_w = vim.api.nvim_win_get_width(oc_win)
   local oc_term = nil
-  if Snacks and Snacks.terminal and Snacks.terminal.get then
-    local ok_t, t = pcall(Snacks.terminal.get, get_opencode_cmd(), { create = false })
-    if ok_t and t and t.win == oc_win then
-      oc_term = t
-    end
+  local active_t = get_active_opencode_term()
+  if active_t and active_t.win == oc_win then
+    oc_term = active_t
   end
 
   if oc_term then
@@ -986,14 +1025,12 @@ function RightPanel.close_all()
   end
 
   -- Close visible OpenCode terminal without killing background session
-  if Snacks and Snacks.terminal and Snacks.terminal.get then
-    local ok_oc, opencode_term = pcall(Snacks.terminal.get, get_opencode_cmd(), { create = false })
-    if ok_oc and opencode_term and opencode_term.win and vim.api.nvim_win_is_valid(opencode_term.win) then
-      pcall(function()
-        opencode_term:hide()
-      end)
-      closed = true
-    end
+  local opencode_term = get_active_opencode_term()
+  if opencode_term and opencode_term.win and vim.api.nvim_win_is_valid(opencode_term.win) then
+    pcall(function()
+      opencode_term:hide()
+    end)
+    closed = true
   end
 
   -- Close visible Neogit status buffer and any Neogit sub-buffers cleanly
@@ -1142,11 +1179,16 @@ local RIGHT_PANEL_OPENERS = {
 
   opencode = function(opts)
     local focus = not (opts and opts.focus == false)
+    local restart = type(opts) == 'table' and opts.restart == true
+    local session_id = type(opts) == 'table' and opts.session_id or nil
     local ed = focus_editor()
     local width_opt = RightPanel.get_width 'opencode'
-    local term = nil
-    if Snacks and Snacks.terminal and Snacks.terminal.get then
-      term = Snacks.terminal.get(get_opencode_cmd(), {
+    if restart then
+      destroy_opencode_term()
+    end
+    local term = (not restart and not session_id) and get_active_opencode_term() or nil
+    if not term and Snacks and Snacks.terminal and Snacks.terminal.get then
+      term = Snacks.terminal.get(get_opencode_cmd(session_id), {
         create = true,
         start_insert = false,
         auto_insert = true,
@@ -1163,6 +1205,7 @@ local RIGHT_PANEL_OPENERS = {
           end,
         },
       })
+      active_opencode_term = term
     end
     if term then
       if focus then
@@ -1298,11 +1341,12 @@ local function open_right_panel(mode, no_toggle, extra)
   end
 
   local focus = not (mode == 'opencode' and type(extra) == 'table' and extra.focus == false)
+  local restart = mode == 'opencode' and type(extra) == 'table' and extra.restart == true
   local has_prefills = mode == 'grugfar' and type(extra) == 'table' and extra.prefills ~= nil and next(extra.prefills) ~= nil
   local on_ready = mode == 'neogit' and type(extra) == 'function' and extra or nil
 
   local info = get_win_info()
-  if info[spec.info_key] then
+  if not restart and info[spec.info_key] then
     if no_toggle or has_prefills then
       if mode == 'opencode' and focus then
         vim.cmd 'startinsert'
@@ -1318,7 +1362,7 @@ local function open_right_panel(mode, no_toggle, extra)
     return
   end
 
-  local existing = find_win_type(spec.info_key)
+  local existing = not restart and find_win_type(spec.info_key) or nil
   if existing and vim.api.nvim_win_is_valid(existing) then
     RightPanel.active_mode = mode
     if mode == 'opencode' then
