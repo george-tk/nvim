@@ -209,15 +209,15 @@ return {
     end
 
     -- Toggle OpenCode agent between `plan` and `build`.
-    -- When a TUI terminal is running, ONLY send <Tab> to its PTY (rewriting opencode.json +
-    -- running `opencode reload` simultaneously raced with <Tab> on WSL).
+    -- When a TUI terminal is running, ONLY send Shift-Tab (v2 agent.cycle) to its PTY.
+    -- (Rewriting opencode.json + `opencode reload` raced with the key on WSL.)
     local function toggle_opencode_agent()
       for _, buf in ipairs(vim.api.nvim_list_bufs()) do
         if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buftype == 'terminal' then
           local name = vim.api.nvim_buf_get_name(buf)
           if vim.b[buf].panel_type == 'opencode' or name:lower():find 'opencode' then
             local chan = vim.bo[buf].channel
-            if chan and chan > 0 and pcall(vim.api.nvim_chan_send, chan, '\t') then
+            if chan and chan > 0 and pcall(vim.api.nvim_chan_send, chan, '\27[Z') then
               vim.notify('OpenCode agent toggled', vim.log.levels.INFO, { title = 'OpenCode' })
               return
             end
