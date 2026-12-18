@@ -234,10 +234,23 @@ local function sync_opencode_global_config(agents_dir)
 end
 
 local function get_opencode_env()
+  local cli_config = { tabs = { mode = 'off' } }
+  local config_home = vim.env.XDG_CONFIG_HOME or vim.fn.expand '~/.config'
+  local cli_path = (vim.env.OPENCODE_CONFIG_DIR or (config_home .. '/opencode')) .. '/cli.json'
+  local ok_read, lines = pcall(vim.fn.readfile, cli_path)
+  local ok_decode, config = false, nil
+  if ok_read then
+    ok_decode, config = pcall(vim.json.decode, table.concat(lines, '\n'))
+  end
+  -- shortcut: JSONC CLI settings cannot be copied here, use a JSONC parser if comments are needed.
+  if (not ok_read and not (vim.uv or vim.loop).fs_stat(cli_path)) or (ok_decode and type(config) == 'table') then
+    cli_config.plugins = (config and type(config.plugins) == 'table') and config.plugins or {}
+    table.insert(cli_config.plugins, vim.fn.stdpath 'config' .. '/opencode/nvim-session')
+  else
+    vim.notify('Could not read OpenCode CLI plugins; TUI session tracking is unavailable', vim.log.levels.WARN)
+  end
   local env = {
-    OPENCODE_CLI_CONFIG_CONTENT = vim.json.encode {
-      tabs = { mode = 'off' },
-    },
+    OPENCODE_CLI_CONFIG_CONTENT = vim.json.encode(cli_config),
   }
   local agents_dir = vim.fn.stdpath 'config' .. '/.agents'
   if (vim.uv or vim.loop).fs_stat(agents_dir) then

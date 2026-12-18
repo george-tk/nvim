@@ -164,6 +164,23 @@ return {
     end
 
     local active_session_id = nil
+    local creating_session = nil
+
+    vim.api.nvim_create_autocmd('TermRequest', {
+      group = vim.api.nvim_create_augroup('OpencodeSessionSelection', { clear = true }),
+      callback = function(args)
+        if vim.b[args.buf].panel_type ~= 'opencode' then
+          return
+        end
+        local sequence = args.data and args.data.sequence
+        local selection = type(sequence) == 'string' and sequence:match '^\27%]777;opencode%-session;([%w_%-]+)$'
+        if selection == 'home' then
+          active_session_id = nil
+        elseif selection and selection:match '^ses_' then
+          active_session_id = selection
+        end
+      end,
+    })
 
     local function set_prompt_running(running)
       if _G.OpencodePromptRunning ~= running then
@@ -177,15 +194,24 @@ return {
 
     local function create_fresh_session(server, focus_panel)
       local Promise = require 'opencode.promise'
-      return server:request('/api/session', 'POST', { directory = vim.fn.getcwd() }):next(function(res)
-        local created = type(res) == 'table' and (res.data or res) or nil
-        if created and created.id then
-          active_session_id = created.id
-          RightPanel.open_opencode(true, { focus = focus_panel == true, session_id = created.id, restart = true })
-          return Promise.resolve(created)
-        end
-        return Promise.reject 'Could not create an OpenCode session'
-      end)
+      if creating_session then
+        return creating_session
+      end
+      creating_session = server
+        :request('/api/session', 'POST', { location = { directory = vim.fn.getcwd() } })
+        :next(function(res)
+          local created = type(res) == 'table' and (res.data or res) or nil
+          if created and created.id then
+            active_session_id = created.id
+            RightPanel.open_opencode(true, { focus = focus_panel == true, session_id = created.id, restart = true })
+            return Promise.resolve(created)
+          end
+          return Promise.reject 'Could not create an OpenCode session'
+        end)
+        :finally(function()
+          creating_session = nil
+        end)
+      return creating_session
     end
 
     local ok_srv, oc_server = pcall(require, 'opencode.server')
@@ -193,18 +219,16 @@ return {
       oc_server._autocreate_wrapped = true
       oc_server.resolve_session = function(self)
         local Promise = require 'opencode.promise'
-        if active_session_id then
-          return self:get_sessions():next(function(sessions)
-            for _, session in ipairs(sessions or {}) do
-              if session.id == active_session_id and not (session.time and session.time.archived) then
-                return Promise.resolve(session)
-              end
-            end
-            active_session_id = nil
-            return create_fresh_session(self, false)
-          end)
+        if not active_session_id then
+          return create_fresh_session(self, false)
         end
-        return create_fresh_session(self, false)
+        return self:request('/api/session/' .. active_session_id, 'GET'):next(function(res)
+          local session = type(res) == 'table' and (res.data or res) or nil
+          if not session or not session.id or (session.time and session.time.archived) then
+            return Promise.reject 'The selected OpenCode session is unavailable'
+          end
+          return Promise.resolve(session)
+        end)
       end
     end
 
@@ -769,16 +793,6 @@ return {
         end
 
         local payload = event.data or event.properties or {}
-        local is_subagent = payload.parentID ~= nil or (payload.info and payload.info.parentID ~= nil)
-        local event_dir = payload.directory or (payload.info and payload.info.directory)
-        local same_dir = (event_dir == nil) or (event_dir == vim.fn.getcwd())
-        local sid = payload.sessionID
-          or (payload.info and payload.info.sessionID)
-          or (payload.info and payload.info.id and tostring(payload.info.id):match '^ses_' and payload.info.id)
-        if sid and not is_subagent and same_dir then
-          active_session_id = sid
-        end
-
         if event.type == 'permission.asked' then
           RightPanel.open_opencode(true, { focus = false })
         elseif event.type == 'session.execution.started' or event.type == 'session.busy' then
